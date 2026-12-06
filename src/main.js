@@ -1,10 +1,11 @@
 // Вікно застосунку. Вікно мережі не має: дозволено лише власний протокол app://femida/ з файлами цього застосунку.
-// Назовні виходять тільки sender.js (документ у канал Discord) і discord.js (вхід через Discord).
+// Назовні виходять тільки sender.js (документ у канал Discord), discord.js (вхід через Discord) і updater.js (нова версія).
 const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell, Menu, Tray } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./engine/store');
 const { createApi } = require('./api');
+const { createUpdater } = require('./updater');
 const { LawError } = require('./engine/docs');
 const { UserError } = require('./engine/util');
 
@@ -21,6 +22,8 @@ let api = null;
 let scheduler = null;
 let active = 0;
 let toldTray = false;
+let updater = null;
+let update = '';
 
 // Малює процесор, а не відеокарта: поруч працює гра, і її відеопам’ять лишається їй
 app.disableHardwareAcceleration();
@@ -126,7 +129,13 @@ function start() {
   lockDown();
   const store = new Store(path.join(app.getPath('userData'), 'femida.json'));
   const changed = () => jobsChanged(store);
-  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed }));
+  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update }));
+  api.installUpdate = () => {
+    if (!update) throw new UserError('Нової версії ще немає.');
+    // Одна дія — це саме натискання
+    if (active > 1 || scheduler.running) throw new UserError('Зачекайте: застосунок ще надсилає документ.');
+    updater.install();
+  };
   ipcMain.handle('call', async (_e, name, arg) => {
     // Закрили вікно під час надсилання — застосунок спершу закінчить. Вхід через Discord чекати не треба
     const counts = name === 'discordLogin' ? 0 : 1;
@@ -147,6 +156,16 @@ function start() {
   });
   // Закриття вікна: чернетка, яку ще не встигли зберегти
   ipcMain.on('flush', (e, draft) => { try { api.saveDraft(draft); } catch { /* вікно закривається */ } e.returnValue = true; });
+  if (app.isPackaged) {
+    updater = createUpdater({
+      ready: (version) => {
+        if (update === version) return;
+        update = version;
+        if (win) win.webContents.send('update', version);
+        else notify(`Вийшла Феміда NG ${version}`, 'Відкрийте застосунок і натисніть «Оновити».');
+      },
+    });
+  }
   if (!process.argv.includes('--tray')) createWindow();
   changed();
   quitIfIdle();

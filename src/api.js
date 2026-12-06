@@ -35,7 +35,7 @@ const box = {
 };
 const TMP = path.join(os.tmpdir(), 'ng-femida');
 
-function createApi({ store, app, shell, dialog, window, notify, changed, request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
+function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
   // Файли для друку й перетягування з минулого запуску
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ще відкриті в іншій програмі */ }
   const targets = new Targets(store, box);
@@ -85,7 +85,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, request
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: META, version: app.getVersion(), ready: docs.ready(), dataDir: app.getPath('userData'),
+        meta: META, version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
         settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
         drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),

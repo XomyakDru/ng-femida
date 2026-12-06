@@ -53,7 +53,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav:hover { background: var(--glass); color: var(--ink); }
 .nav.on { color: var(--acc); background: linear-gradient(90deg, rgba(var(--glow), 0.2), rgba(var(--glow), 0.04)); border-color: rgba(var(--glow), 0.28); }
 .nav i { margin-left: auto; font: 500 11px var(--code); color: var(--ink-3); }
-.switch { margin-top: auto; }
+.update { margin-top: auto; }
+.update .btn { width: 100%; margin: 10px 0 6px; }
 .main { min-width: 0; min-height: 0; overflow: auto; padding: 10px 28px 36px 16px; }
 .main.full { overflow: hidden; padding-bottom: 16px; }
 .head { display: flex; align-items: flex-end; gap: 14px; margin: 6px 0 22px; flex-wrap: wrap; }

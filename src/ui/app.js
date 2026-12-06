@@ -6,6 +6,14 @@
   const PARENT = { edit: 'create', doc: 'journal' };
   let now = ['create', {}];
 
+  function showUpdate() {
+    const box = $('[data-update]', root);
+    if (!box || !UI.state.update) return;
+    box.innerHTML = `<button class="btn pri" title="Застосунок закриється, оновиться й відкриється знову. Дані та чернетки лишаться">Оновити до ${esc(UI.state.update)}</button>`;
+    const b = $('button', box);
+    b.onclick = () => UI.busy(b, async () => { if ((await UI.call('installUpdate')) !== undefined) UI.toast('Оновлюю. Застосунок відкриється сам.'); });
+  }
+
   function shell(page) {
     const { settings, docs, people, cases, pcases } = UI.state;
     const me = settings.profiles[settings.side];
@@ -15,10 +23,11 @@
     document.body.dataset.side = settings.side;
     root.innerHTML = `<div class="shell"><nav class="side"><button class="who" data-go="settings"><img src="${UI.arms(settings.side)}" alt=""><span><b>${esc(me.name)}</b><small>${esc(UI.posTitle(me))}</small></span></button>
       ${nav.map(([k, name, icon]) => `<button class="nav${(PARENT[page] ?? page) === k ? ' on' : ''}" data-go="${k}">${UI.icon(icon)}${name}${count[k] ? `<i>${count[k]}</i>` : ''}</button>`).join('')}
-      <button class="nav switch" data-swap>${UI.icon('swap')}Змінити орган</button></nav>
+      <div class="update" data-update></div><button class="nav" data-swap>${UI.icon('swap')}Змінити орган</button></nav>
       <main class="main${PARENT[page] ? ' full' : ''}"></main></div>`;
     for (const b of $$('[data-go]', root)) b.onclick = () => UI.go(b.dataset.go);
     $('[data-swap]', root).onclick = async () => { await UI.leaveEditor(); await UI.refresh(); UI.welcome(root); };
+    showUpdate();
     return $('.main', root);
   }
 
@@ -40,6 +49,12 @@
   // Заплановане надіслано чи пропущено — список на сторінці оновлюється сам
   window.femida.on('jobs', () => { if (now[0] === 'publish' && !$('.veil')) UI.redraw(); });
   window.femida.on('open', (id) => { if (!$('.veil')) UI.go('doc', { id }); });
+
+  window.femida.on('update', (version) => {
+    if (UI.state) UI.state.update = version;
+    showUpdate();
+    UI.toast(`Вийшла версія ${version}. Натисніть «Оновити» в меню ліворуч.`);
+  });
 
   const first = location.hash.match(/^#doc=([\w-]+)$/);
   if (first) UI.go('doc', { id: first[1] }); else UI.go('create');

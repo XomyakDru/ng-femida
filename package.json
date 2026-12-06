@@ -1,7 +1,7 @@
 {
   "name": "ng-femida",
   "productName": "NG Femida",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Феміда NG — автономний застосунок для документів державної влади штату NG",
   "main": "src/main.js",
   "discordClientId": "1579194448020242502",
@@ -43,7 +43,11 @@
       "en-US"
     ],
     "compression": "maximum",
-    "publish": null,
+    "publish": {
+      "provider": "github",
+      "owner": "XomyakDru",
+      "repo": "ng-femida"
+    },
     "win": {
       "target": [
         {
@@ -73,5 +77,8 @@
       "differentialPackage": false
     },
     "afterPack": "build/after-pack.js"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

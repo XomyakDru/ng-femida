@@ -30,4 +30,4 @@ jobs:
           file="dist/NG-Femida-Setup-$version.exe"
           sum="$(sha256sum "$file" | cut -d' ' -f1)"
           { cat .github/release.md; printf '\nSHA-256: `%s`\n' "$sum"; } > dist/notes.md
-          gh release create "$GITHUB_REF_NAME" "$file" --verify-tag --title "Феміда NG $version" --notes-file dist/notes.md
+          gh release create "$GITHUB_REF_NAME" "$file" dist/latest.yml --verify-tag --title "Феміда NG $version" --notes-file dist/notes.md

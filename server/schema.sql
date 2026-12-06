@@ -1,6 +1,6 @@
 -- status: queue — чекає на перевірку, hold — вирішує власник, published, rejected, gone — прибрано
 CREATE TABLE IF NOT EXISTS items (
-  id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL,
+  id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL, label TEXT NOT NULL,
   who TEXT NOT NULL, author TEXT NOT NULL, shown INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
   approved INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0
 );

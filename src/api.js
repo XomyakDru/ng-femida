@@ -10,6 +10,7 @@ const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require(
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
 const { must, clean, normPassport, PASSPORT_RE, now } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
+const { describe, docsAs } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
@@ -87,15 +88,14 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const scheduler = new Scheduler(store, { send: (job) => deliver({ ...job, id: job.doc }), notify, changed });
 
   // ---------- бібліотека ----------
-  /** Зразок, який видає ця посада, з назвою виду; інакше null. */
-  const suited = (row) => { const t = docs.catalogue().find((x) => x.key === row.type); return t ? { ...row, typeName: t.title, index: t.index } : null; };
+  const onShelf = (row) => describe(row, { side: settings().side, ...settings().profiles[settings().side] });
   const favOf = (id) => store.list('favs').find((f) => f.ref === id);
   /** Зразок із сервера або з обраного: лише відомі поля, без чужого. */
   const getSample = async (id) => {
     const fav = favOf(id);
     const { payload, ...row } = fav ? { ...fav, id } : await library.item(id);
-    const full = suited(row);
-    must(full, 'Цей документ ваша посада не видає.');
+    const full = onShelf(row);
+    must(full, 'Цей зразок — для новішої версії застосунку. Оновіть її.');
     const clear = sample(full.type, payload);
     must(clear, 'Зразок пошкоджено.');
     return { ...full, payload: clear };
@@ -291,12 +291,12 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     dragItem: ({ id }) => drag.get(id),
 
     // ---------- бібліотека зразків ----------
-    /** Зразки для цієї посади. Без зв’язку — лише обране й пояснення. */
+    /** Усі зразки; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
     async library() {
-      const favs = store.list('favs').map(({ ref, type, title, note, author, at, taken }) => suited({ id: ref, type, title, note, author, at, taken, fav: true })).filter(Boolean);
+      const favs = store.list('favs').map(({ ref, type, label, title, note, author, at, taken }) => onShelf({ id: ref, type, label, title, note, author, at, taken, fav: true })).filter(Boolean);
       const base = { favs, items: [], error: '', signedIn: library.signedIn() };
       try {
-        return { ...base, items: (await library.list()).items.map(suited).filter(Boolean).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) })) };
+        return { ...base, items: (await library.list()).items.map(onShelf).filter(Boolean).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) })) };
       } catch (e) {
         return { ...base, error: e.message };
       }
@@ -304,14 +304,16 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     async sample({ id }) {
       const { payload, ...row } = await getSample(String(id));
       const options = optionsOf(payload);
-      return { ...row, fav: Boolean(favOf(row.id)), input: payload.input, options, doc: docs.preview({ type: row.type, input: payload.input, options }).doc };
+      // Зразок іншої посади показуємо так, як він виглядає в неї
+      const { doc } = (row.mine ? docs : docsAs(row.post)).preview({ type: row.type, input: payload.input, options });
+      return { ...row, fav: Boolean(favOf(row.id)), input: payload.input, options, doc };
     },
     async toggleFav({ id }) {
       const old = favOf(id);
       if (old) store.remove('favs', old.id);
       else {
-        const { id: ref, type, title, note, author, at, taken, payload } = await getSample(String(id));
-        store.insert('favs', { ref, type, title, note, author, at, taken, payload });
+        const { id: ref, type, label, title, note, author, at, taken, payload } = await getSample(String(id));
+        store.insert('favs', { ref, type, label, title, note, author, at, taken, payload });
         library.take(ref).catch(() => {});
       }
       store.save();
@@ -335,7 +337,11 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       return { ...doc, title: text(doc.title), heading: doc.heading.map(text), body: doc.body.map(text), signerName: GAP, signatureImage: null, sealImage: null };
     },
     async share({ type, title, note, anonymous, payload }) {
-      return library.share({ type: docs.def(type).key, title: clean(title, 80), note: clean(note, 300), anonymous: anonymous === true, payload: sample(type, payload) });
+      const def = docs.def(type);
+      const ready = sample(type, payload);
+      must(ready, 'Зразок пошкоджено.');
+      const { label } = docs.preview({ type, input: ready.input });
+      return library.share({ type: def.key, label, title: clean(title, 80), note: clean(note, 300), anonymous: anonymous === true, payload: ready });
     },
     /** Бібліотека дізнається від Discord лише те, хто це: ні серверів, ні повідомлень. */
     libraryLogin: () => login.person((token) => library.login(token)),

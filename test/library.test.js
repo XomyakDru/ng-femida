@@ -7,6 +7,7 @@ const { Court } = require('../src/engine/court');
 const { Docs } = require('../src/engine/docs');
 const { SIDES } = require('../src/engine/positions');
 const { sample, hide, citizens } = require('../src/engine/sample');
+const { describe, docsAs, FORMS } = require('../src/engine/shelf');
 const { createLibrary } = require('../src/library');
 
 function setup(position) {
@@ -54,6 +55,22 @@ test('чужий зразок: зайве відкидається, пропус
   assert.equal(docs.isManual(d), true);
 });
 
+test('полиця: хто видає зразок', () => {
+  const judge = { side: 'court', position: 'judge', ministry: null };
+  const a = describe({ type: 'free', label: 'НАК' }, judge);
+  assert.deepEqual([a.form, a.mine, a.sides.includes('gov'), a.sides.includes('court')], ['Наказ', false, true, false]);
+  assert.equal(describe({ type: 'free', label: 'ВИР' }, judge).mine, true);
+  assert.equal(describe({ type: 'майбутній' }, judge), null);
+  for (const [position, type, input] of samples) {
+    const [key, ministry = null] = position.split(':');
+    const me = { side: Object.keys(SIDES).find((k) => SIDES[k].positions.includes(key)), position: key, ministry };
+    const { label } = setup(position).preview({ type, input });
+    const x = describe({ type, label }, me);
+    assert.ok(FORMS[label] && x.mine, `${position} ${type} ${label}`);
+    assert.ok(docsAs(x.post).preview({ type, input: sample(type, { input }).input }).doc.body.length);
+  }
+});
+
 test('сервер: вхід, перевірка, межі, скарги, рішення власника', async (t) => {
   let verdict = { verdict: 'publish', reason: '' };
   let seen = null;
@@ -65,7 +82,7 @@ test('сервер: вхід, перевірка, межі, скарги, ріш
     if (id) await lib.login(`token-${id}-${name}`);
     return lib;
   };
-  const doc = (n) => ({ type: 'free', title: `Зразок ${n}`, note: '', payload: { input: { text: `Текст ${n}` }, override: null, layout: null } });
+  const doc = (n) => ({ type: 'free', label: 'НАК', title: `Зразок ${n}`, note: '', payload: { input: { text: `Текст ${n}` }, override: null, layout: null } });
   const guest = await user();
   const [boss, ann] = [await user(1, 'boss'), await user(2, 'ann')];
 
@@ -78,7 +95,7 @@ test('сервер: вхід, перевірка, межі, скарги, ріш
   await assert.rejects(boss.share(doc(1)), /уже є/);
   await guest.take(a.id);
   let [row] = (await guest.list()).items;
-  assert.deepEqual([row.title, row.author, row.taken], ['Зразок 1', '', 1]);
+  assert.deepEqual([row.title, row.label, row.author, row.taken], ['Зразок 1', 'НАК', '', 1]);
   assert.deepEqual((await guest.item(a.id)).payload, doc(1).payload);
 
   verdict = { verdict: 'reject', reason: 'Приберіть ім’я.' };

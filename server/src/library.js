@@ -58,7 +58,7 @@ async function login(env, { token }) {
 }
 
 // ---------- зразки ----------
-const COLUMNS = "id, type, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at";
+const COLUMNS = "id, type, label, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at";
 const all = async (q) => (await q.all()).results;
 const changed = async (q) => (await q.run()).meta.changes > 0;
 
@@ -88,10 +88,10 @@ async function share(env, me, body, review) {
   must(!(await env.DB.prepare("SELECT 1 FROM items WHERE hash = ? AND status IN ('published', 'hold', 'queue')").bind(hash).first()), 'Такий самий зразок уже є в бібліотеці.', 409);
 
   const at = Date.now();
-  const item = { id: crypto.randomUUID(), type: body.type, title, note, payload, who: me.who, author: me.author, shown: body.anonymous === true ? 0 : 1 };
-  const added = await changed(env.DB.prepare(`INSERT INTO items (id, type, title, note, payload, hash, who, author, shown, status, at, tried)
-    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queue', ?10, ?10 WHERE (SELECT COUNT(*) FROM items WHERE who = ?7 AND at > ?11) < ?12 AND (SELECT COUNT(*) FROM items WHERE at > ?11) < ?13`)
-    .bind(item.id, item.type, title, note, payload, hash, me.who, me.author, item.shown, at, at - DAY, me.owner ? PER_DAY : PER_PERSON, PER_DAY));
+  const item = { id: crypto.randomUUID(), type: body.type, label: /^[А-ЯІЇЄҐ]{1,8}$/.test(body.label ?? '') ? body.label : '', title, note, payload, who: me.who, author: me.author, shown: body.anonymous === true ? 0 : 1 };
+  const added = await changed(env.DB.prepare(`INSERT INTO items (id, type, title, note, payload, hash, who, author, shown, status, at, tried, label)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queue', ?10, ?10, ?14 WHERE (SELECT COUNT(*) FROM items WHERE who = ?7 AND at > ?11) < ?12 AND (SELECT COUNT(*) FROM items WHERE at > ?11) < ?13`)
+    .bind(item.id, item.type, title, note, payload, hash, me.who, me.author, item.shown, at, at - DAY, me.owner ? PER_DAY : PER_PERSON, PER_DAY, item.label));
   must(added, `За добу можна надіслати ${PER_PERSON} зразків, а всім разом ${PER_DAY}. Спробуйте завтра.`, 429);
   return { id: item.id, ...(await settle(env, review, item) ?? { status: 'queue', reason: '' }) };
 }

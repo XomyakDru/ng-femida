@@ -110,6 +110,9 @@ input[type="range"] { accent-color: var(--acc); width: 120px; }
 /* ── бібліотека ── */
 .tabs { display: flex; gap: 6px; margin-bottom: 18px; }
 .tabs .nav { width: auto; }
+.tools.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tools.filters input, .tools.filters select { max-width: none; width: 100%; }
+.found { min-height: 32px; margin: -4px 0 10px; }
 .tile .row { gap: 6px; }
 .tile .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
 .box p.raw { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

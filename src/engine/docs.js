@@ -284,7 +284,7 @@ class Docs {
     if (missing) auto.body = auto.body.map((x) => x.replace(/\b(undefined|null)\b/g, GAP));
     const nextNo = this.nextNo(this.label(def, fields));
     return {
-      missing, law, nextNo,
+      missing, law, nextNo, label: def.indexOf?.(fields, this.helpers(def)) ?? def.index,
       auto: { title: auto.title, head1: auto.heading[0] ?? '', head2: auto.heading[1] ?? '', signerTitle: auto.signerTitle, body: auto.body.join('\n\n') },
       doc: {
         ...this.override(auto, options.override), type, group: def.groupOf?.(fields) ?? def.group, status: 'preview', regNo: cleanNo(options.regNo) || nextNo, date: now(),

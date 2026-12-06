@@ -20,7 +20,7 @@ DISCORD_CLIENT_ID = "1579194448020242502"
 [[d1_databases]]
 binding = "DB"
 database_name = "ng-femida-library"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "b9a46a0e-2b60-44ac-97f5-7475be5342b5"
 
 # Запитів за хвилину з однієї адреси; сама адреса ніде не зберігається
 [[ratelimits]]

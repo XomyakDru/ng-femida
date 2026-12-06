@@ -1,10 +1,11 @@
 {
   "name": "ng-femida",
   "productName": "NG Femida",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Феміда NG — автономний застосунок для документів державної влади штату NG",
   "main": "src/main.js",
   "discordClientId": "1579194448020242502",
+  "libraryUrl": "https://ng-femida-library.nghelper-app.workers.dev",
   "author": "NG Femida",
   "license": "MIT",
   "private": true,

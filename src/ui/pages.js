@@ -7,6 +7,7 @@
   const head = (title, text = '', right = '') => `<div class="head"><div class="grow"><h1>${esc(title)}</h1>${text ? `<p>${esc(text)}</p>` : ''}</div>${right}</div>`;
   const empty = (title, text, btn = '') => `<div class="empty"><h2>${esc(title)}</h2>${esc(text)}${btn ? `<br>${btn}` : ''}</div>`;
   const hasText = (q, ...xs) => xs.join(' ').toLowerCase().includes(q.trim().toLowerCase());
+  Object.assign(UI, { head, empty, hasText });
 
   // ───────── вітання й вибір органу ─────────
   /** Перший запуск або зміна органу: у кожного свій профіль, журнал і нумерація. */
@@ -119,7 +120,7 @@
       <div class="acts"><button class="btn pri" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
         <button class="btn" data-a="text">${UI.icon('text')}Копіювати текст</button><button class="btn" data-a="print">${UI.icon('print')}Друк</button><button class="btn" data-a="folder">${UI.icon('folder')}Папка з документами</button>
         ${d.due && d.status === 'published' ? `<button class="btn" data-a="done">${UI.icon('check')}${d.done ? 'Повернути на контроль' : 'Позначити виконаним'}</button>` : ''}
-        <button class="btn" data-a="no">${UI.icon('pen')}Змінити номер</button>${d.can.copy ? `<button class="btn" data-a="again">${UI.icon('copy')}Створити на основі цього</button>` : ''}${d.can.annul ? `<button class="btn bad" data-a="annul">${UI.icon('stop')}Анулювати</button>` : ''}<button class="btn ghost" data-a="remove">${UI.icon('bin')}Видалити з журналу</button></div></div></section></div>`;
+        <button class="btn" data-a="no">${UI.icon('pen')}Змінити номер</button>${d.can.copy ? `<button class="btn" data-a="again">${UI.icon('copy')}Створити на основі цього</button>${UI.state.library ? `<button class="btn" data-a="share">${UI.icon('share')}Поділитися зразком</button>` : ''}` : ''}${d.can.annul ? `<button class="btn bad" data-a="annul">${UI.icon('stop')}Анулювати</button>` : ''}<button class="btn ghost" data-a="remove">${UI.icon('bin')}Видалити з журналу</button></div></div></section></div>`;
     const desk = $('[data-desk]', root);
     let arranger = null;
     const paint = () => {
@@ -169,6 +170,7 @@
       text: async () => { if ((await UI.call('copyText', { text: Paper.plain(d) })) !== undefined) UI.toast('Текст скопійовано.'); },
       done: async () => { await UI.call('setDone', { id, done: !d.done }); await UI.refresh(); UI.redraw(); },
       again: () => UI.go('edit', { type: d.type, input: d.fields, options: { layout: d.layout ?? null } }),
+      share: () => UI.go('share', { id }),
       annul: async () => {
         let act = null;
         await UI.modal({

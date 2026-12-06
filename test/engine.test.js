@@ -380,18 +380,18 @@ test('вхід через Discord: вибір каналу, чужа відпо�
     assert.equal((await fetch(`${back}?code=x&state=чужий`)).status, 404);
     fetch(`${back}?${query}&state=${page.get('state')}`).catch(() => {});
   };
-  const r = await createLogin({ clientId: '9', request, open: visit('code=abc') })();
+  const r = await createLogin({ clientId: '9', request, open: visit('code=abc') }).channel();
   assert.deepEqual(r, { url: hook, author: 'Юрій', avatar: 'https://cdn.discordapp.com/avatars/5/abc.png?size=256' });
   assert.deepEqual(calls.map((x) => x[0]), ['/oauth2/token', '/users/@me', '/oauth2/token/revoke']);
   assert.equal(calls[0][1].code, 'abc');
   assert.equal(require('crypto').createHash('sha256').update(calls[0][1].code_verifier).digest('base64url'), page.get('code_challenge'));
-  await assert.rejects(createLogin({ clientId: '9', request, open: visit('error=access_denied') })(), /скасовано/);
+  await assert.rejects(createLogin({ clientId: '9', request, open: visit('error=access_denied') }).channel(), /скасовано/);
   // Друге натискання скасовує перше
   let opened = 0;
-  const login = createLogin({ clientId: '9', request, open: async (url) => { opened += 1; if (opened === 2) await visit('error=access_denied')(url); } });
+  const { channel: login } = createLogin({ clientId: '9', request, open: async (url) => { opened += 1; if (opened === 2) await visit('error=access_denied')(url); } });
   const first = assert.rejects(login(), /не завершено/);
   await new Promise((ok) => { setTimeout(ok, 100); });
   await assert.rejects(login(), /скасовано/);
   await first;
-  await assert.rejects(createLogin({ clientId: '', request })(), /вимкнено/);
+  await assert.rejects(createLogin({ clientId: '', request }).channel(), /вимкнено/);
 });

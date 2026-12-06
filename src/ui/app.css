@@ -107,6 +107,13 @@ input[type="range"] { accent-color: var(--acc); width: 120px; }
 .chip.bad { color: var(--bad); border-color: rgba(255, 128, 136, 0.35); background: rgba(255, 128, 136, 0.1); }
 .chip.dim { color: var(--ink-2); border-color: var(--line); background: var(--glass); }
 
+/* ── бібліотека ── */
+.tabs { display: flex; gap: 6px; margin-bottom: 18px; }
+.tabs .nav { width: auto; }
+.tile .row { gap: 6px; }
+.tile .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
+.box p.raw { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 /* ── списки ── */
 .tools { display: flex; gap: 10px; margin-bottom: 14px; }
 .tools input { max-width: 420px; }

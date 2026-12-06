@@ -1,5 +1,5 @@
-// «Увійти через Discord»: людина входить на сторінці Discord у своєму браузері й сама обирає сервер і канал.
-// Застосунок отримує лише право писати в цей канал. Пароля не бачить, ключ доступу до акаунта одразу відкликає.
+// «Увійти через Discord»: людина входить на сторінці Discord у своєму браузері. Для публікації вона сама обирає сервер і канал,
+// і застосунок отримує лише право писати туди; для бібліотеки — тільки дізнається, хто це. Пароля не бачить, ключ доступу одразу відкликає.
 const crypto = require('crypto');
 const http = require('http');
 const { fail, must, clean } = require('./engine/util');
@@ -42,8 +42,9 @@ function createLogin({ clientId, request, open }) {
     return { ok: r.ok, body: await r.json().catch(() => ({})) };
   };
 
-  return async function login() {
-    must(clientId, 'Вхід через Discord у цій збірці вимкнено. Впишіть адресу вебхука.');
+  /** use(відповідь Discord) — що зробити, поки ключ доступу чинний. */
+  async function login(scope, use) {
+    must(clientId, 'Вхід через Discord у цій збірці вимкнено.');
     // Повторне натискання скасовує попередню спробу
     current?.abort();
     const ctl = new AbortController();
@@ -55,15 +56,15 @@ function createLogin({ clientId, request, open }) {
     try {
       back = await listen(state, ctl.signal);
       const redirect = `http://127.0.0.1:${back.port}/callback`;
-      await open(`https://discord.com/oauth2/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, scope: 'identify webhook.incoming', state, redirect_uri: redirect, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' })}`);
+      await open(`https://discord.com/oauth2/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, scope, state, redirect_uri: redirect, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' })}`);
       const code = await back.code;
       const t = await post('/oauth2/token', { client_id: clientId, grant_type: 'authorization_code', code, redirect_uri: redirect, code_verifier: verifier });
-      const url = webhookUrl(t.body.webhook?.url);
-      must(t.ok && url, 'Discord не дав доступу до каналу. Спробуйте ще раз.');
-      const auth = { Authorization: `Bearer ${t.body.access_token}` };
-      const me = await request(`${API}/users/@me`, { credentials: 'omit', headers: auth, signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-      await post('/oauth2/token/revoke', { client_id: clientId, token: t.body.access_token, token_type_hint: 'access_token' }).catch(() => {});
-      return { url, author: clean(me.global_name || me.username, 80), avatar: /^\d+$/.test(me.id ?? '') && /^\w+$/.test(me.avatar ?? '') ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png?size=256` : '' };
+      must(t.ok && t.body.access_token, 'Discord не підтвердив вхід. Спробуйте ще раз.');
+      try {
+        return await use(t.body);
+      } finally {
+        await post('/oauth2/token/revoke', { client_id: clientId, token: t.body.access_token, token_type_hint: 'access_token' }).catch(() => {});
+      }
     } catch (e) {
       if (e.status) throw e;
       return fail({ cancel: 'Вхід через Discord скасовано.', stop: 'Вхід через Discord не завершено.', port: 'Не вдалося розпочати вхід. Закрийте інші копії застосунку або перезавантажте комп’ютер.' }[e.message] ?? 'Немає зв’язку з Discord. Перевірте інтернет.');
@@ -72,6 +73,16 @@ function createLogin({ clientId, request, open }) {
       back?.close();
       if (current === ctl) current = null;
     }
+  }
+
+  return {
+    channel: () => login('identify webhook.incoming', async (t) => {
+      const url = webhookUrl(t.webhook?.url);
+      must(url, 'Discord не дав доступу до каналу. Спробуйте ще раз.');
+      const me = await request(`${API}/users/@me`, { credentials: 'omit', headers: { Authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+      return { url, author: clean(me.global_name || me.username, 80), avatar: /^\d+$/.test(me.id ?? '') && /^\w+$/.test(me.avatar ?? '') ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png?size=256` : '' };
+    }),
+    person: (use) => login('identify', (t) => use(t.access_token)),
   };
 }
 

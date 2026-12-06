@@ -4,15 +4,18 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { clipboard, ClipboardItem, nativeImage, safeStorage, session } = require('electron');
-const { Docs } = require('./engine/docs');
+const { Docs, GAP } = require('./engine/docs');
+const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
 const { must, clean, normPassport, PASSPORT_RE, now } = require('./engine/util');
+const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { Targets, discordApp } = require('./engine/targets');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
+const { createLibrary } = require('./library');
 const { Scheduler } = require('./scheduler');
-const { discordClientId } = require('../package.json');
+const { discordClientId, libraryUrl } = require('../package.json');
 const { toPng, toPdf } = require('./exporter');
 
 const META = {
@@ -41,6 +44,9 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const targets = new Targets(store, box);
   const sender = createSender(request);
   const login = createLogin({ clientId: discordClientId, request, open: (url) => shell.openExternal(url) });
+  const library = createLibrary({
+    url: libraryUrl, request, session: { get: () => (store.data.library ? box.open(store.data.library) : ''), set: (v) => { store.data.library = v ? box.lock(v) : ''; store.save(); } },
+  });
   // Канал, щойно обраний на сторінці Discord: адреса чекає тут, поки людина не збереже місце
   let linked = null;
   const court = new Court(store);
@@ -80,6 +86,25 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   };
   const scheduler = new Scheduler(store, { send: (job) => deliver({ ...job, id: job.doc }), notify, changed });
 
+  // ---------- бібліотека ----------
+  /** Зразок, який видає ця посада, з назвою виду; інакше null. */
+  const suited = (row) => { const t = docs.catalogue().find((x) => x.key === row.type); return t ? { ...row, typeName: t.title, index: t.index } : null; };
+  const favOf = (id) => store.list('favs').find((f) => f.ref === id);
+  /** Зразок із сервера або з обраного: лише відомі поля, без чужого. */
+  const getSample = async (id) => {
+    const fav = favOf(id);
+    const { payload, ...row } = fav ? { ...fav, id } : await library.item(id);
+    const full = suited(row);
+    must(full, 'Цей документ ваша посада не видає.');
+    const clear = sample(full.type, payload);
+    must(clear, 'Зразок пошкоджено.');
+    return { ...full, payload: clear };
+  };
+  const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
+  const everyone = () => [
+    ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
+  ];
+
   const actions = {
     state() {
       const s = settings();
@@ -88,7 +113,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
         meta: META, version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
         settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
-        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
+        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
       };
     },
 
@@ -214,7 +239,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     // ---------- публікація ----------
     /** Людина входить на сторінці Discord і обирає канал. Адреса каналу до вікна не потрапляє. */
     async discordLogin() {
-      const { url, author, avatar } = await login();
+      const { url, author, avatar } = await login.channel();
       linked = { ref: String(now()), url };
       return { ref: linked.ref, author, avatar };
     },
@@ -265,11 +290,77 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     },
     dragItem: ({ id }) => drag.get(id),
 
+    // ---------- бібліотека зразків ----------
+    /** Зразки для цієї посади. Без зв’язку — лише обране й пояснення. */
+    async library() {
+      const favs = store.list('favs').map(({ ref, type, title, note, author, at, taken }) => suited({ id: ref, type, title, note, author, at, taken, fav: true })).filter(Boolean);
+      const base = { favs, items: [], error: '', signedIn: library.signedIn() };
+      try {
+        return { ...base, items: (await library.list()).items.map(suited).filter(Boolean).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) })) };
+      } catch (e) {
+        return { ...base, error: e.message };
+      }
+    },
+    async sample({ id }) {
+      const { payload, ...row } = await getSample(String(id));
+      const options = optionsOf(payload);
+      return { ...row, fav: Boolean(favOf(row.id)), input: payload.input, options, doc: docs.preview({ type: row.type, input: payload.input, options }).doc };
+    },
+    async toggleFav({ id }) {
+      const old = favOf(id);
+      if (old) store.remove('favs', old.id);
+      else {
+        const { id: ref, type, title, note, author, at, taken, payload } = await getSample(String(id));
+        store.insert('favs', { ref, type, title, note, author, at, taken, payload });
+        library.take(ref).catch(() => {});
+      }
+      store.save();
+      return !old;
+    },
+    // Обране вже пораховано
+    sampleTaken({ id }) { if (!favOf(id)) library.take(String(id)).catch(() => {}); },
+    /** Підписаний документ → зразок без імен. Далі людина переглядає й править його сама. */
+    shareStart({ id }) {
+      const d = docs.get(id);
+      const { key, title, fields } = docs.catalogue().find((t) => t.key === docs.def(d.type).key);
+      const override = docs.isManual(d) ? { head1: d.heading[0], head2: d.heading[1], title: d.title, body: d.body.join('\n\n') } : null;
+      return { type: key, title, fields: sampleFields(fields), ...sample(key, { input: d.fields, layout: d.layout, override }, hide([...everyone(), ...citizens(d.fields)])) };
+    },
+    samplePreview({ type, payload }) {
+      const p = sample(type, payload);
+      must(p, 'Зразок пошкоджено.');
+      const { doc } = docs.preview({ type, input: p.input, options: optionsOf(p) });
+      // Бланк складено від вашого імені, а інші побачать своє
+      const text = hide([docs.me()]);
+      return { ...doc, title: text(doc.title), heading: doc.heading.map(text), body: doc.body.map(text), signerName: GAP, signatureImage: null, sealImage: null };
+    },
+    async share({ type, title, note, anonymous, payload }) {
+      return library.share({ type: docs.def(type).key, title: clean(title, 80), note: clean(note, 300), anonymous: anonymous === true, payload: sample(type, payload) });
+    },
+    /** Бібліотека дізнається від Discord лише те, хто це: ні серверів, ні повідомлень. */
+    libraryLogin: () => login.person((token) => library.login(token)),
+    libraryLogout: () => library.logout(),
+    async mySamples() {
+      const r = await library.mine();
+      return { ...r, items: r.items.map((x) => ({ ...x, typeName: BY_KEY[x.type]?.title ?? '' })) };
+    },
+    reportSample: ({ id, reason }) => library.report(id, reason),
+    removeSample: ({ id }) => library.remove(id),
+    /** Для рішення власника: увесь текст, навіть коли цей вид видає інша посада. */
+    async sampleText({ id }) {
+      const { type, payload } = await library.item(String(id));
+      const p = sample(type, payload);
+      const lines = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(lines) : []);
+      return p ? lines([p.input, p.override, p.layout?.extra.map((x) => x.text)]).filter(Boolean).join('\n\n') : 'Невідомий вид документа.';
+    },
+    libraryDesk: () => library.desk(),
+    libraryDecide: ({ id, action, who }) => library.decide({ id, action, who }),
+
     // ---------- резервна копія ----------
     async backup() {
       const r = await dialog.showSaveDialog(window(), { title: 'Резервна копія', defaultPath: path.join(exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }] });
       if (r.canceled) return null;
-      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.data, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
+      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.data, library: '', jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
       return { file: r.filePath };
     },
     async restore() {

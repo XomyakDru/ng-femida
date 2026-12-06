@@ -1,0 +1,12 @@
+-- status: queue — чекає на перевірку, hold — вирішує власник, published, rejected, gone — прибрано
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL,
+  who TEXT NOT NULL, author TEXT NOT NULL, shown INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  approved INTEGER NOT NULL DEFAULT 0, taken INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, tried INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS items_status ON items (status, at);
+CREATE INDEX IF NOT EXISTS items_who ON items (who, at);
+CREATE INDEX IF NOT EXISTS items_at ON items (at);
+CREATE INDEX IF NOT EXISTS items_hash ON items (hash);
+CREATE TABLE IF NOT EXISTS reports (item TEXT NOT NULL, who TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (item, who)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS blocked (who TEXT PRIMARY KEY, author TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;

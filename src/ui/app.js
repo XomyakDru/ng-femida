@@ -2,8 +2,8 @@
 (() => {
   const { esc, $, $$ } = UI;
   const root = $('#app');
-  const NAV = [['create', 'Створити', 'plus'], ['journal', 'Журнал', 'book'], ['cases', 'Справи', 'scale'], ['people', 'Люди', 'people'], ['sign', 'Підпис і печатки', 'pen'], ['publish', 'Публікація', 'send'], ['settings', 'Налаштування', 'gear']];
-  const PARENT = { edit: 'create', doc: 'journal' };
+  const NAV = [['create', 'Створити', 'plus'], ['library', 'Бібліотека', 'star'], ['journal', 'Журнал', 'book'], ['cases', 'Справи', 'scale'], ['people', 'Люди', 'people'], ['sign', 'Підпис і печатки', 'pen'], ['publish', 'Публікація', 'send'], ['settings', 'Налаштування', 'gear']];
+  const PARENT = { edit: 'create', doc: 'journal', sample: 'library', share: 'library' };
   let now = ['create', {}];
 
   function showUpdate() {
@@ -18,7 +18,7 @@
     const { settings, docs, people, cases, pcases } = UI.state;
     const me = settings.profiles[settings.side];
     // Справи ведуть лише суд і прокуратура
-    const nav = NAV.filter(([k]) => k !== 'cases' || ['court', 'ogp'].includes(settings.side));
+    const nav = NAV.filter(([k]) => (k !== 'cases' || ['court', 'ogp'].includes(settings.side)) && (k !== 'library' || UI.state.library));
     const count = { journal: docs.length, people: people.length, cases: (settings.side === 'ogp' ? pcases : cases).length };
     document.body.dataset.side = settings.side;
     root.innerHTML = `<div class="shell"><nav class="side"><button class="who" data-go="settings"><img src="${UI.arms(settings.side)}" alt=""><span><b>${esc(me.name)}</b><small>${esc(UI.posTitle(me))}</small></span></button>

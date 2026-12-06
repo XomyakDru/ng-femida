@@ -1,5 +1,6 @@
 // Вікно застосунку. Вікно мережі не має: дозволено лише власний протокол app://femida/ з файлами цього застосунку.
-// Назовні виходять тільки sender.js (документ у канал Discord), discord.js (вхід через Discord) і updater.js (нова версія).
+// Назовні виходять тільки sender.js (документ у канал Discord), discord.js (вхід через Discord),
+// library.js (бібліотека зразків) і updater.js (нова версія).
 const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell, Menu, Tray } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -138,7 +139,7 @@ function start() {
   };
   ipcMain.handle('call', async (_e, name, arg) => {
     // Закрили вікно під час надсилання — застосунок спершу закінчить. Вхід через Discord чекати не треба
-    const counts = name === 'discordLogin' ? 0 : 1;
+    const counts = ['discordLogin', 'libraryLogin'].includes(name) ? 0 : 1;
     active += counts;
     try {
       return await answer(() => {

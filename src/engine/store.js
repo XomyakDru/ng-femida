@@ -8,7 +8,7 @@ const { cleanLayout } = require('./layout');
 const { SIDES } = require('./positions');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -18,6 +18,8 @@ const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),
   settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles() },
+  // Вхід у бібліотеку зразків, зашифрований
+  library: '',
   counters: {}, numbering: {}, layouts: {}, assets: {}, ...Object.fromEntries(LISTS.map((k) => [k, []])),
 });
 
@@ -35,6 +37,8 @@ function revive(raw) {
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
   out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
+  out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
+  out.library = typeof raw.library === 'string' ? raw.library : '';
   out.layouts = Object.fromEntries(Object.entries(isObject(raw.layouts) ? raw.layouts : {}).map(([k, v]) => [k, cleanLayout(v)]).filter(([, v]) => v));
   const s = raw.settings;
   out.settings = {

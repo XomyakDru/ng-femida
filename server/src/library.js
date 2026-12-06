@@ -1,0 +1,219 @@
+// Бібліотека зразків. Переглядати й брати може кожен; ділитися та скаржитися — після входу через Discord.
+// Ідентифікатор Discord не зберігається: лише його відбиток, потрібний для меж і блокування.
+const DAY = 24 * 3600e3;
+const SESSION = 60 * DAY;
+// Разом із відхиленими: вистачає, щоб виправити текст і спробувати знову
+const PER_PERSON = 10;
+// Разом за добу: щоб перевірки не вичерпали місячних кредитів
+const PER_DAY = 150;
+const REPORTS = 3;
+const LIST = 2000;
+const MAX_BODY = 60000;
+const MAX_TEXT = 30000;
+const RETRY = 3;
+
+class Refusal extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const must = (ok, message, status) => { if (!ok) throw new Refusal(message, status); };
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]+/g, ' ').trim().slice(0, max).toWellFormed();
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+// ---------- хто це ----------
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const key = (env) => {
+  if (!env.SESSION_KEY) throw new Error('SESSION_KEY');
+  return crypto.subtle.importKey('raw', enc.encode(env.SESSION_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+};
+const sign = async (env, text) => hex(await crypto.subtle.sign('HMAC', await key(env), enc.encode(text)));
+const person = async (env, id) => (await sign(env, `user:${id}`)).slice(0, 32);
+const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+
+async function session(env, req) {
+  const m = (req.headers.get('authorization') ?? '').match(/^Bearer ([0-9a-f]{32})\.(\d+)\.([\w%.!~*'()-]*)\.([0-9a-f]{64})$/);
+  const ok = m && Number(m[2]) > Date.now() && await crypto.subtle.verify('HMAC', await key(env), unhex(m[4]), enc.encode(`session:${m[1]}.${m[2]}.${m[3]}`));
+  must(ok, 'Увійдіть через Discord.', 401);
+  return { who: m[1], author: decodeURIComponent(m[3]), owner: await isOwner(env, m[1]) };
+}
+const isOwner = async (env, who) => Boolean(env.OWNER_ID) && who === await person(env, env.OWNER_ID);
+
+async function login(env, { token }) {
+  must(typeof token === 'string' && /^[\w.-]{10,200}$/.test(token), 'Увійдіть через Discord ще раз.');
+  let r = null;
+  // Discord часом відхиляє спільні адреси Cloudflare: другої спроби зазвичай досить
+  for (let i = 0; i < 3 && !r?.ok; i += 1) {
+    if (i) await new Promise((ok) => { setTimeout(ok, 700 * i); });
+    r = await fetch(`${env.DISCORD_API || 'https://discord.com/api/v10'}/oauth2/@me`, { headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'DiscordBot (https://github.com/XomyakDru/ng-femida, 1.0)' } }).catch(() => null);
+    if (r?.status === 401) break;
+  }
+  must(r && (r.ok || r.status === 401), 'Discord не відповідає. Спробуйте ще раз за хвилину.', 503);
+  const me = r.ok ? await r.json() : {};
+  // Ключ, виданий іншому застосунку, не підходить
+  must(me.application?.id === env.DISCORD_CLIENT_ID && /^\d+$/.test(me.user?.id ?? ''), 'Увійдіть через Discord ще раз.', 401);
+  const who = await person(env, me.user.id);
+  const author = clean(me.user.global_name || me.user.username, 40);
+  const body = `${who}.${Date.now() + SESSION}.${encodeURIComponent(author)}`;
+  return { session: `${body}.${await sign(env, `session:${body}`)}`, author, owner: await isOwner(env, who) };
+}
+
+// ---------- зразки ----------
+const COLUMNS = "id, type, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at";
+const all = async (q) => (await q.all()).results;
+const changed = async (q) => (await q.run()).meta.changes > 0;
+
+async function settle(env, review, item) {
+  let v;
+  try {
+    v = await review({ ...item, author: item.shown ? item.author : '', payload: JSON.parse(item.payload) });
+  } catch {
+    await env.DB.prepare('UPDATE items SET tried = ? WHERE id = ?').bind(Date.now(), item.id).run();
+    return null;
+  }
+  const status = { publish: 'published', reject: 'rejected', hold: 'hold' }[v.verdict];
+  // Відхилений текст не зберігається. Поки йшла перевірка, автор міг прибрати зразок
+  await env.DB.prepare("UPDATE items SET status = ?1, reason = ?2, payload = CASE ?1 WHEN 'rejected' THEN '{}' ELSE payload END WHERE id = ?3 AND status = 'queue'").bind(status, status === 'published' ? '' : v.reason, item.id).run();
+  return { status, reason: status === 'rejected' ? v.reason : '' };
+}
+
+async function share(env, me, body, review) {
+  const title = clean(body.title, 80);
+  const note = clean(body.note, 300);
+  const p = body.payload;
+  must(title.length >= 5, 'Назвіть зразок: від 5 літер.');
+  must(/^\w{1,40}$/.test(body.type ?? '') && isObject(p) && isObject(p.input), 'Зразок пошкоджено.');
+  const payload = JSON.stringify({ input: p.input, override: isObject(p.override) ? p.override : null, layout: isObject(p.layout) ? p.layout : null });
+  must(payload.length <= MAX_TEXT, 'Зразок завеликий. Скоротіть текст.');
+  const hash = hex(await crypto.subtle.digest('SHA-256', enc.encode(`${body.type}:${payload}`)));
+  must(!(await env.DB.prepare("SELECT 1 FROM items WHERE hash = ? AND status IN ('published', 'hold', 'queue')").bind(hash).first()), 'Такий самий зразок уже є в бібліотеці.', 409);
+
+  const at = Date.now();
+  const item = { id: crypto.randomUUID(), type: body.type, title, note, payload, who: me.who, author: me.author, shown: body.anonymous === true ? 0 : 1 };
+  const added = await changed(env.DB.prepare(`INSERT INTO items (id, type, title, note, payload, hash, who, author, shown, status, at, tried)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queue', ?10, ?10 WHERE (SELECT COUNT(*) FROM items WHERE who = ?7 AND at > ?11) < ?12 AND (SELECT COUNT(*) FROM items WHERE at > ?11) < ?13`)
+    .bind(item.id, item.type, title, note, payload, hash, me.who, me.author, item.shown, at, at - DAY, me.owner ? PER_DAY : PER_PERSON, PER_DAY));
+  must(added, `За добу можна надіслати ${PER_PERSON} зразків, а всім разом ${PER_DAY}. Спробуйте завтра.`, 429);
+  return { id: item.id, ...(await settle(env, review, item) ?? { status: 'queue', reason: '' }) };
+}
+
+const remove = (env, id, reason = '') => env.DB.batch([
+  env.DB.prepare("UPDATE items SET status = ?, reason = ?, payload = '{}' WHERE id = ?").bind(reason ? 'rejected' : 'gone', reason, id),
+  env.DB.prepare('DELETE FROM reports WHERE item = ?').bind(id),
+]);
+
+async function report(env, me, { id, reason }) {
+  const why = clean(reason, 300);
+  must(why.length >= 5, 'Напишіть, що не так зі зразком.');
+  must(await env.DB.prepare("SELECT 1 FROM items WHERE id = ? AND status = 'published'").bind(String(id)).first(), 'Зразка вже немає.', 404);
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR REPLACE INTO reports (item, who, reason) VALUES (?, ?, ?)').bind(String(id), me.who, why),
+    // Кілька скарг ховають зразок, доки не вирішить власник; схвалене ним лишається видимим
+    env.DB.prepare("UPDATE items SET status = 'hold', reason = 'Скарги' WHERE id = ?1 AND approved = 0 AND status = 'published' AND (SELECT COUNT(*) FROM reports WHERE item = ?1) >= ?2").bind(String(id), REPORTS),
+  ]);
+  return {};
+}
+
+// ---------- власник ----------
+async function desk(env) {
+  const [items, reports, blocked] = await Promise.all([
+    all(env.DB.prepare("SELECT id, type, title, note, author, status, reason, at FROM items WHERE status = 'hold' OR (status = 'published' AND id IN (SELECT item FROM reports)) ORDER BY at LIMIT 100")),
+    all(env.DB.prepare('SELECT item, reason FROM reports LIMIT 500')),
+    all(env.DB.prepare('SELECT who, author FROM blocked ORDER BY at DESC LIMIT 200')),
+  ]);
+  return { items: items.map((x) => ({ ...x, reports: reports.filter((r) => r.item === x.id).map((r) => r.reason) })), blocked };
+}
+
+async function decide(env, { id, action, who }) {
+  if (action === 'unblock') { await env.DB.prepare('DELETE FROM blocked WHERE who = ?').bind(String(who)).run(); return {}; }
+  const item = await env.DB.prepare("SELECT id, who, author FROM items WHERE id = ? AND status IN ('published', 'hold', 'queue')").bind(String(id)).first();
+  must(item, 'Зразка вже немає.', 404);
+  if (action === 'keep') {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE items SET status = 'published', approved = 1, reason = '' WHERE id = ?").bind(item.id),
+      env.DB.prepare('DELETE FROM reports WHERE item = ?').bind(item.id),
+    ]);
+  } else if (action === 'remove') {
+    await remove(env, item.id, 'Прибрав власник бібліотеки.');
+  } else {
+    must(action === 'block', 'Невідома дія.');
+    must(!(await isOwner(env, item.who)), 'Це ваш власний зразок.');
+    await env.DB.batch([
+      env.DB.prepare('INSERT OR REPLACE INTO blocked (who, author, at) VALUES (?, ?, ?)').bind(item.who, item.author, Date.now()),
+      env.DB.prepare('DELETE FROM reports WHERE item IN (SELECT id FROM items WHERE who = ?)').bind(item.who),
+      env.DB.prepare("UPDATE items SET status = 'gone', payload = '{}' WHERE who = ?").bind(item.who),
+    ]);
+  }
+  return {};
+}
+
+/** Раз на 20 хвилин: те, що чекало на перевірку, і прибирання старих рядків. */
+export async function tidy(env, review) {
+  const t = Date.now();
+  await env.DB.prepare("DELETE FROM items WHERE at < ? AND status IN ('gone', 'rejected')").bind(t - 7 * DAY).run();
+  const rows = await all(env.DB.prepare("SELECT * FROM items WHERE status = 'queue' AND tried < ? ORDER BY tried LIMIT ?").bind(t - 120000, RETRY));
+  for (const item of rows) if (!(await settle(env, review, item))) break;
+}
+
+// ---------- запити ----------
+const open = {
+  'GET /list': async (env) => ({ items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
+  'POST /take': async (env, { id }) => { await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(String(id)).run(); return {}; },
+  'POST /login': login,
+};
+const member = {
+  'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
+  'POST /share': share,
+  'POST /report': report,
+  'POST /remove': async (env, me, { id }) => {
+    must(await env.DB.prepare('SELECT 1 FROM items WHERE id = ? AND who = ?').bind(String(id), me.who).first(), 'Це не ваш зразок.', 403);
+    await remove(env, String(id));
+    return {};
+  },
+};
+const owner = { 'GET /desk': desk, 'POST /decide': (env, _me, body) => decide(env, body) };
+
+async function item(env, req, id) {
+  const x = await env.DB.prepare(`SELECT ${COLUMNS}, payload, status, who FROM items WHERE id = ? AND status IN ('published', 'hold', 'queue')`).bind(id).first();
+  must(x, 'Зразка вже немає.', 404);
+  if (x.status !== 'published') {
+    const me = await session(env, req);
+    must(me.owner || me.who === x.who, 'Зразка вже немає.', 404);
+  }
+  const { who, status, payload, ...row } = x;
+  return { ...row, payload: JSON.parse(payload) };
+}
+
+async function read(req) {
+  if (req.method !== 'POST') return {};
+  must(Number(req.headers.get('content-length') ?? 0) <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
+  const text = await req.text();
+  must(text.length <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
+  let body = null;
+  try { body = JSON.parse(text); } catch { /* пояснення нижче */ }
+  must(isObject(body), 'Невірний запит.');
+  return body;
+}
+
+async function route(req, env, review) {
+  const { pathname } = new URL(req.url);
+  const name = `${req.method} ${pathname}`;
+  if (env.LIMIT) must((await env.LIMIT.limit({ key: req.headers.get('cf-connecting-ip') ?? '' })).success, 'Забагато запитів. Зачекайте хвилину.', 429);
+  const body = await read(req);
+  const id = req.method === 'GET' && pathname.match(/^\/item\/([0-9a-f-]{36})$/)?.[1];
+  if (id) return item(env, req, id);
+  if (Object.hasOwn(open, name)) return open[name](env, body);
+  must(Object.hasOwn(member, name) || Object.hasOwn(owner, name), 'Немає такої сторінки.', 404);
+  const me = await session(env, req);
+  if (Object.hasOwn(owner, name)) { must(me.owner, 'Це може лише власник бібліотеки.', 403); return owner[name](env, me, body); }
+  if (['POST /share', 'POST /report'].includes(name)) must(!(await env.DB.prepare('SELECT 1 FROM blocked WHERE who = ?').bind(me.who).first()), 'Власник бібліотеки закрив вам цю можливість.', 403);
+  return member[name](env, me, body, review);
+}
+
+export async function handle(req, env, review) {
+  const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  try {
+    return reply(await route(req, env, review));
+  } catch (e) {
+    return e instanceof Refusal ? reply({ error: e.message }, e.status) : reply({ error: 'Бібліотека тимчасово не працює. Спробуйте пізніше.' }, 500);
+  }
+}

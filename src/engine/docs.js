@@ -16,6 +16,7 @@ const SEALS = {
   min_moz: "МІНІСТР ОХОРОНИ ЗДОРОВ'Я", min_mip: 'МІНІСТР ІНФОРМПОЛІТИКИ', dep_min: 'ЗАСТУПНИК МІНІСТРА', npu_head: 'НАЦІОНАЛЬНА ПОЛІЦІЯ', judge_appeal: 'АПЕЛЯЦІЙНИЙ СУД',
 };
 const DEPT_SEALS = { court: 'СУД ПЕРШОЇ ІНСТАНЦІЇ', ogp: 'ГЕНЕРАЛЬНА ПРОКУРАТУРА', udo: 'УПРАВЛІННЯ ДЕРЖОХОРОНИ', ka: 'КОЛЕГІЯ АДВОКАТІВ' };
+const GAPS = 'У тексті лишилися пропуски «……». Впишіть замість них свої дані.';
 const TOP_PROS = ['gp', 'gp_dep'];
 
 const isPublic = (def, fields = {}) => !def.restricted || Boolean(def.publicIf?.(fields));
@@ -260,6 +261,9 @@ class Docs {
     return this.taken(no) ? `Номер ${no} у журналі вже є.` : null;
   }
 
+  // Зразок із бібліотеки має місця, які треба заповнити своїм
+  gaps(built) { return [built.title, ...built.heading, ...built.body].some((x) => x.includes(GAP)) ? GAPS : null; }
+
   // ---------- попередній перегляд ----------
   preview({ type, input = {}, options = {} }) {
     must(this.ready(), 'Спершу заповніть профіль: ім’я та посаду.');
@@ -275,8 +279,8 @@ class Docs {
       fields = this.lenient(def, input, db);
       this.fillGaps(def, fields);
     }
-    const law = missing ? null : this.lawIssue(def, fields, options);
     const auto = this.build(def, fields);
+    const law = missing ? null : this.lawIssue(def, fields, options) ?? this.gaps(this.override(auto, options.override));
     if (missing) auto.body = auto.body.map((x) => x.replace(/\b(undefined|null)\b/g, GAP));
     const nextNo = this.nextNo(this.label(def, fields));
     return {
@@ -351,9 +355,9 @@ class Docs {
     must(this.ready(), 'Спершу заповніть профіль: ім’я та посаду.');
     const def = this.def(type);
     const fields = normalize(def.fields, input, { db: this.lookup() });
-    const issue = force ? null : this.lawIssue(def, fields, options);
-    if (issue) throw new LawError(issue);
     const built = this.override(this.build(def, fields), options.override);
+    const issue = force ? null : this.lawIssue(def, fields, options) ?? this.gaps(built);
+    if (issue) throw new LawError(issue);
     must(built.body.length, 'Текст документа порожній.');
     const doc = this.publish(def, fields, built, options);
     const approver = this.needsApproval(def) ? clean(options.approver, 80) : '';
@@ -369,7 +373,7 @@ class Docs {
     const t = now();
     const doc = this.store.insert('docs', {
       side: this.side, type: def.key, group: def.groupOf?.(fields) ?? def.group, regNo: this.takeNo(this.label(def, fields), options.regNo), ...built,
-      signerId: me.id, label: this.label(def, fields), status: 'published', publishedAt: t, public: isPublic(def, fields), fields,
+      signerId: me.id, label: this.label(def, fields), status: 'published', publishedAt: t, public: isPublic(def, fields), fields, manual: options.override?.on === true,
       // Підпис, печатка й штампи — такі, якими вони були в момент підписання
       signature: me.signature, sealAsset: this.sealId(options), stampRows: this.stampRows(options), layout: cleanLayout(options.layout, noLinks), phrase: this.settings.phrase,
     });
@@ -445,7 +449,13 @@ class Docs {
     this.store.save();
   }
 
+  /** Чи правили текст вручну. У документах до версії 1.1 позначки немає: порівнюємо з текстом форми. */
+  isManual(doc) {
+    if (typeof doc.manual === 'boolean') return doc.manual;
+    try { return this.build(this.def(doc.type), doc.fields).body.join('\n') !== doc.body.join('\n'); } catch { return true; }
+  }
+
   setDone(id, done) { this.get(id).done = Boolean(done); this.store.save(); }
 }
 
-module.exports = { Docs, LawError, ME, noLinks };
+module.exports = { Docs, LawError, ME, GAP, noLinks };

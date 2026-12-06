@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { people, samples } = require('./samples');
+const { fakeCloud } = require('./fake-cloud');
 const { SIDES } = require('../src/engine/positions');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
@@ -13,7 +14,7 @@ const shots = process.argv.slice(2).find((x) => !x.startsWith('-') && x !== 'tes
 app.setPath('userData', path.join(dir, 'data'));
 app.setPath('documents', path.join(dir, 'docs'));
 fs.mkdirSync(path.join(dir, 'docs'));
-require('../package.json').discordClientId = '1'.repeat(19);
+Object.assign(require('../package.json'), { discordClientId: '1'.repeat(19), libraryUrl: 'http://library.test' });
 require('../src/main');
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -199,6 +200,57 @@ async function run() {
   assert.equal(await clipboard.readText(), 'Текст');
   await call('copyPage', { id: v.id, page: 0 });
   assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
+
+  // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
+  const net = session.fromPartition('send').protocol;
+  let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };
+  const cloud = await fakeCloud(async () => answer);
+  net.handle('http', (req) => cloud.handle(req));
+  net.handle('https', async () => Response.json({ access_token: 'token-1-yurii' }));
+  const realOpen = shell.openExternal;
+  shell.openExternal = async (url) => { const q = new URL(url).searchParams; assert.equal(q.get('scope'), 'identify'); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };
+  await js("await UI.go('library')");
+  await until("document.querySelector('.empty')", 'порожня бібліотека');
+  await shot('12-library-empty');
+  await js(`await UI.go('doc', { id: ${JSON.stringify(v.id)} })`);
+  await click('[data-a=share]');
+  await until("document.querySelector('[data-desk] article.sheet')", 'зразок на бланку');
+  assert.doesNotMatch(await js("return [...document.querySelectorAll('.work textarea, .work input')].map((x) => x.value).join(' ') + document.querySelector('[data-desk]').textContent"), /Умовн|Леся/);
+  await fill('[name=title]', 'Вирок зі штрафом');
+  await fill('[name=note]', 'Коли обвинувачений визнав вину');
+  await shot('12-library-share');
+  await click('[data-send]');
+  await click('.box [data-ok]');
+  await until("document.querySelector('.note.warn')?.textContent.includes('лишилося ім’я')", 'пояснення відмови');
+  answer = { verdict: 'publish', reason: '' };
+  await click('[data-send]');
+  await until("document.querySelector('.list .chip.ok')", 'мій зразок у бібліотеці');
+  await shot('12-library-mine');
+  await click('[data-tab=desk]');
+  await click('[data-tab=all]');
+  await until("document.querySelector('.tiles [data-id]')", 'зразок у списку');
+  await shot('12-library');
+  await click('.tiles [data-id]');
+  await until("document.querySelector('.doc [data-desk] article.sheet')", 'перегляд зразка');
+  await shot('12-library-sample');
+  await click('[data-a=fav]');
+  await until("document.querySelector('[data-a=fav]')?.textContent.includes('Прибрати')", 'в обраному');
+  // Без зв’язку обране працює
+  net.unhandle('http');
+  net.handle('http', () => Response.error());
+  await js("await UI.go('library')");
+  await until("document.querySelector('[data-again]')", 'немає зв’язку');
+  await shot('12-library-offline');
+  await click('[data-tab=fav]');
+  await click('.tiles [data-id]');
+  await click('[data-a=use]');
+  await until("document.querySelector('[data-sign]') && document.querySelector('[data-desk] article.sheet')", 'редактор за зразком');
+  await shot('12-library-use');
+  await js("await UI.go('create')");
+  for (const d of (await call('state')).drafts) await call('removeRow', { list: 'drafts', id: d.id });
+  net.unhandle('https');
+  cloud.stop();
+  shell.openExternal = realOpen;
 
   // Публікація: два сервери Discord одним натисканням, форум — у браузері
   const got = [];

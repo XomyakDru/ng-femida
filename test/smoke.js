@@ -1,6 +1,7 @@
 // Прохід застосунку як користувач: npm run smoke. Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
 const { app, BrowserWindow, clipboard, session, shell } = require('electron');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -214,6 +215,8 @@ async function run() {
   const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
   for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) {
     await click('[data-new]');
+    if (name.includes('ДВВ')) await shot('13-target-own');
+    await fill('.box [name=kind]', 'webhook');
     await fill('.box [name=name]', name);
     await fill('.box [name=url]', url);
     if (name.includes('ДВВ')) await shot('14-target');
@@ -239,6 +242,21 @@ async function run() {
   assert.equal((await call('prepareDrag', { id: v.id })).count, pages);
   await shot('17-sent');
   await js("document.querySelector('.box [data-no]').click()");
+  // З власного акаунта: канал відкрито, усі аркуші в буфері обміну файлами
+  const own = await call('saveTarget', { kind: 'discord', name: 'ДВВ · вироки', url: `https://discord.com/channels/${'3'.repeat(19)}/${'4'.repeat(19)}`, text: '**{вид} № {номер}**', types: [], on: true });
+  await js('await UI.refresh()');
+  await click('[data-a=publish]');
+  await click(`.dest[data-t="${own.id}"] [data-open]`);
+  await until("document.querySelector('#toasts').textContent.includes('Аркуші скопійовано')", 'канал відкрито');
+  assert.match(opened, /channels\/3{19}\/4{19}$/);
+  const pasted = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-Command', '(Get-Clipboard -Format FileDropList).Count'], { encoding: 'utf8' });
+  assert.equal(Number(pasted), pages);
+  await shot('17-own');
+  await click(`.dest[data-t="${own.id}"] [data-copy]`);
+  await until("document.querySelector('#toasts').textContent.includes('Текст скопійовано')", 'текст');
+  await js("document.querySelector('.box [data-no]').click()");
+  await call('removeRow', { list: 'targets', id: own.id });
+  await js('await UI.refresh()');
   // Заплановане: надходить саме, нагадування — для форуму
   const jobs = async () => (await call('state')).jobs;
   const [auto] = (await call('state')).targets;

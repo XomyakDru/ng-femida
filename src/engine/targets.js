@@ -48,7 +48,7 @@ class Targets {
       if (!raw && old?.kind === 'webhook' && old.secret) row.secret = old.secret;
       else {
         const hook = webhookUrl(raw);
-        must(hook, 'Оберіть канал кнопкою «Увійти через Discord» або впишіть адресу вебхука. Вона починається з https://discord.com/api/webhooks/');
+        must(hook, 'Впишіть адресу вебхука або увійдіть через Discord. Адреса починається з https://discord.com/api/webhooks/');
         row.secret = this.box.lock(hook);
       }
     } else {

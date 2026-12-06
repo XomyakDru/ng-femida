@@ -2,6 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const { clipboard, ClipboardItem, nativeImage, safeStorage, session } = require('electron');
 const { Docs } = require('./engine/docs');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
@@ -250,6 +251,17 @@ function createApi({ store, app, shell, dialog, window, notify, changed, request
       drag.clear();
       drag.set(id, { files, icon: nativeImage.createFromBuffer(pages[0]).resize({ width: 96 }) });
       return { count: files.length };
+    },
+    /** Усі аркуші в буфері обміну як файли: одне Ctrl+V прикріплює їх до повідомлення. Electron так не вміє, тому — засобом Windows. */
+    async copySheets({ id }) {
+      await this.prepareDrag({ id });
+      const shellPath = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const done = await new Promise((ok) => {
+        execFile(shellPath, ['-NoProfile', '-NonInteractive', '-STA', '-Command', "$ErrorActionPreference = 'Stop'; Set-Clipboard -LiteralPath ($env:FEMIDA_FILES -split '\\|')"],
+          { windowsHide: true, timeout: 20000, env: { ...process.env, FEMIDA_FILES: drag.get(id).files.join('|') } }, (err) => ok(!err));
+      });
+      must(done, 'Не вдалося скопіювати аркуші. Перетягніть їх мишею.');
+      return { count: drag.get(id).files.length };
     },
     dragItem: ({ id }) => drag.get(id),
 

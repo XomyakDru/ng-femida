@@ -260,6 +260,21 @@ test('місця публікації: адреси, шифрування, по�
   assert.deepEqual(d.sent.map((x) => x.name), ['ДВВ 2']);
 });
 
+test('місце публікації: інший канал лишається після перезапуску', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'femida-')), 'femida.json');
+  const vault = { lock: (x) => Buffer.from(x).toString('base64'), open: (x) => Buffer.from(x, 'base64').toString() };
+  const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
+  const channel = (n) => `https://discord.com/channels/${'2'.repeat(19)}/${String(n).repeat(19)}`;
+  const fresh = () => new Targets(new Store(file), vault);
+  const places = [['discord', channel(3), channel(4)], ['forum', 'https://forum.ng-gta5.com/forums/411', 'https://portal.example.com/'], ['webhook', hook(1), hook(2)]];
+  const ids = places.map(([kind, url]) => fresh().save({ kind, name: 'Старе', url, on: true }).id);
+  places.forEach(([kind, , url], i) => fresh().save({ id: ids[i], kind, name: 'Нове', url, on: true }));
+  const list = fresh().list();
+  assert.deepEqual(list.map((t) => [t.id, t.name]), ids.map((id) => [id, 'Нове']));
+  assert.deepEqual(list.slice(0, 2).map((t) => t.url), [channel(4), 'https://portal.example.com/']);
+  assert.equal(fresh().webhook(ids[2]), hook(2));
+});
+
 test('надсилання в Discord: порції, тема, повтор, помилки', async () => {
   const sheet = (n, size = 10) => Array.from({ length: n }, (_, i) => ({ name: `${i}.png`, data: Buffer.alloc(size) }));
   assert.deepEqual(batches(sheet(23)).map((x) => x.length), [10, 10, 3]);

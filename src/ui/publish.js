@@ -18,6 +18,7 @@
     wait: (j) => `<span class="chip dim">${j.auto ? 'надішлеться' : 'нагадаю'}</span>`, sending: () => '<span class="chip dim">надсилаю…</span>', remind: () => '<span class="chip warn">час публікувати</span>',
     missed: () => '<span class="chip warn">пропущено</span>', failed: () => '<span class="chip bad">не надіслано</span>',
   };
+  const EDIT = '<button type="button" class="btn sm ghost" data-edit>Змінити</button>';
   const fits = (t, type) => !t.types.length || t.types.includes(type);
 
   // ───────── місце публікації ─────────
@@ -116,14 +117,15 @@
   };
 
   // ───────── публікація документа ─────────
-  /** Вікно публікації. count — скільки аркушів у документі. */
-  UI.publish = async (d, count) => {
+  /** Вікно публікації. count — скільки аркушів у документі, keep — уписане у вікні до зміни місць. */
+  UI.publish = async (d, count, keep = { at: '', rows: new Map(), sent: (d.sent ?? []).map((x) => [x.target, x.at]) }) => {
     const targets = UI.state.targets.filter((t) => fits(t, d.type));
     if (!targets.length) {
       if (await UI.confirm('Ще немає куди публікувати', UI.state.targets.length ? 'Для цього виду документа не позначено жодного місця.' : 'Додайте канал Discord або тему на форумі NG — один раз, далі вона буде у списку.', 'До місць публікації')) UI.go('publish');
       return;
     }
-    const sent = new Map((d.sent ?? []).map((x) => [x.target, x.at]));
+    const sent = new Map(keep.sent);
+    let next = null;
     const hooks = targets.filter((t) => t.kind === 'webhook');
     const manual = targets.filter((t) => t.kind !== 'webhook');
     const plan = new Map(UI.state.jobs.filter((j) => j.doc === d.id && j.state === 'wait').map((j) => [j.to, j.at]));
@@ -139,13 +141,38 @@
       title: `Опублікувати ${d.regNo}`, wide: true, ok: hooks.length ? 'Надіслати позначене' : 'Готово', cancel: hooks.length ? 'Закрити' : '',
       html: `${d.public === false ? '<p class="note warn" style="margin-bottom:12px">Документ для службового користування: перевірте, чи це закритий канал.</p>' : ''}
         <label class="f"><span class="l">Коли (за Києвом)</span><input type="datetime-local" data-at min="${UI.localTime(Date.now())}"><span class="h">Порожньо — зараз. Для запланованого комп’ютер має бути ввімкнений; вікно можна закрити, застосунок лишиться біля годинника.</span></label>
-        ${hooks.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><label class="check grow"><input type="checkbox"${t.on && t.ready && !sent.has(t.id) && !plan.has(t.id) ? ' checked' : ''}${t.ready ? '' : ' disabled'}><span><b>${esc(t.name)}</b></span></label><span data-s>${t.ready ? chip(t) : '<span class="chip warn">впишіть адресу</span>'}</span></div>${body(t)}</section>`).join('')}
+        ${hooks.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><label class="check grow"><input type="checkbox"${t.on && t.ready && !sent.has(t.id) && !plan.has(t.id) ? ' checked' : ''}${t.ready ? '' : ' disabled'}><span><b>${esc(t.name)}</b></span></label><span data-s>${t.ready ? chip(t) : '<span class="chip warn">впишіть адресу</span>'}</span>${EDIT}</div>${body(t)}</section>`).join('')}
         ${manual.length ? `<div class="group"><h2>У своєму акаунті</h2></div><p class="small">Канал Discord: «Відкрити» копіює аркуші, у каналі натисніть Ctrl+V та Enter. Форум: «Відкрити» копіює текст. Аркуші можна й перетягнути мишею.</p>
           <div class="row" style="margin-bottom:12px"><span class="btn drag" draggable="true" data-drag>${UI.icon('copy')}Перетягніть: ${count > 1 ? `аркушів ${count}` : 'аркуш'}</span><button type="button" class="btn sm ghost" data-sheets>${count > 1 ? 'Копіювати всі аркуші' : 'Копіювати аркуш'}</button></div>
-          ${manual.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><b class="grow">${esc(t.name)}</b><span data-s>${chip(t)}</span><button type="button" class="btn sm pri" data-open>Відкрити</button><button type="button" class="btn sm ghost" data-copy>Копіювати текст</button><button type="button" class="btn sm ghost" data-remind>Нагадати</button><button type="button" class="btn sm ghost" data-done>Опубліковано</button></div>${body(t)}</section>`).join('')}` : ''}`,
-      onOpen: (b) => {
+          ${manual.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><b class="grow">${esc(t.name)}</b><span data-s>${chip(t)}</span><button type="button" class="btn sm pri" data-open>Відкрити</button><button type="button" class="btn sm ghost" data-copy>Копіювати текст</button><button type="button" class="btn sm ghost" data-remind>Нагадати</button><button type="button" class="btn sm ghost" data-done>Опубліковано</button>${EDIT}</div>${body(t)}</section>`).join('')}` : ''}
+        <button type="button" class="btn sm ghost" data-add>${UI.icon('plus')}Додати місце</button>`,
+      onOpen: (b, close) => {
         const at = $('[data-at]', b);
-        if (hooks.length) at.oninput = () => { $('[data-ok]', b.parentElement).textContent = at.value ? 'Запланувати позначене' : 'Надіслати позначене'; };
+        const inputs = (box) => [$('.check input', box), $('[data-text]', box), $('[data-thread]', box)];
+        const snap = (box) => inputs(box).map((x) => x && (x.type === 'checkbox' ? x.checked : x.value));
+        const initial = new Map($$('.dest', b).map((box) => [box.dataset.t, snap(box)]));
+        at.value = keep.at;
+        for (const box of $$('.dest', b)) {
+          inputs(box).forEach((x, i) => {
+            const v = keep.rows.get(box.dataset.t)?.[i];
+            if (!x || x.disabled || v === undefined) return;
+            if (x.type === 'checkbox') x.checked = v; else x.value = v;
+          });
+        }
+        // Місце змінюється просто звідси: вікно відкривається знову, уписане для інших місць лишається
+        const change = async (t) => {
+          if ($('[data-ok]', b.parentElement).disabled || !(await UI.targetModal(t))) return;
+          await UI.refresh();
+          const rows = new Map($$('.dest', b).filter((box) => box.dataset.t !== t?.id).map((box) => [box.dataset.t, snap(box).map((v, i) => (v === initial.get(box.dataset.t)[i] ? undefined : v))]));
+          next = { at: at.value, rows, sent: [...sent] };
+          close(true);
+        };
+        for (const x of $$('[data-edit]', b)) x.onclick = () => change(targets.find((t) => t.id === x.closest('.dest').dataset.t));
+        $('[data-add]', b).onclick = () => change(null);
+        if (hooks.length) {
+          at.oninput = () => { $('[data-ok]', b.parentElement).textContent = at.value ? 'Запланувати позначене' : 'Надіслати позначене'; };
+          at.oninput();
+        }
         const drag = $('[data-drag]', b);
         if (drag) {
           // Файли готуються заздалегідь: перетягування починається миттєво
@@ -171,7 +198,11 @@
             const r = await later(box, at.value);
             if (r.ok) UI.toast('Нагадаю сповіщенням Windows.'); else UI.toast(r.error, { bad: true });
           });
-          $('[data-done]', box).onclick = async () => { if ((await UI.call('markSent', { id: d.id, target: id })) !== undefined) $('[data-s]', box).innerHTML = '<span class="chip ok">опубліковано</span>'; };
+          $('[data-done]', box).onclick = async () => {
+            if ((await UI.call('markSent', { id: d.id, target: id })) === undefined) return;
+            sent.set(id, Date.now());
+            $('[data-s]', box).innerHTML = '<span class="chip ok">опубліковано</span>';
+          };
         }
       },
       onOk: async (b) => {
@@ -199,6 +230,7 @@
         return !manual.length;
       },
     });
-    UI.redraw();
+    await UI.redraw();
+    if (next) await UI.publish(d, count, next);
   };
 })();

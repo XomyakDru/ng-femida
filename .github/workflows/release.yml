@@ -1,0 +1,33 @@
+name: Випуск
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: Опублікувати установник
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          file="dist/NG-Femida-Setup-$version.exe"
+          sum="$(sha256sum "$file" | cut -d' ' -f1)"
+          { cat .github/release.md; printf '\nSHA-256: `%s`\n' "$sum"; } > dist/notes.md
+          gh release create "$GITHUB_REF_NAME" "$file" --verify-tag --title "Феміда NG $version" --notes-file dist/notes.md

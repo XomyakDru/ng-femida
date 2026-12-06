@@ -254,6 +254,17 @@ async function run() {
   await shot('17-own');
   await click(`.dest[data-t="${own.id}"] [data-copy]`);
   await until("document.querySelector('#toasts').textContent.includes('Текст скопійовано')", 'текст');
+  // Інший канал просто з вікна публікації: уписане для решти місць лишається, надіслане не позначається знову
+  const when = await js("const t = document.querySelector('[data-at]'); t.value = UI.localTime(Date.now() + 7200000); document.querySelector('.dest [data-text]').value = 'Свій текст'; return t.value;");
+  await click(`.dest[data-t="${own.id}"] [data-edit]`);
+  await until("document.querySelectorAll('.veil').length === 2", 'зміна місця');
+  await js(`const b = [...document.querySelectorAll('.box')].at(-1); b.querySelector('[name=name]').value = 'ДВВ · архів'; b.querySelector('[name=url]').value = 'https://discord.com/channels/${'3'.repeat(19)}/${'5'.repeat(19)}'; b.querySelector('[data-ok]').click();`);
+  await until("document.querySelectorAll('.veil').length === 1 && document.querySelector('.box').textContent.includes('ДВВ · архів')", 'вікно з новим каналом');
+  assert.deepEqual(await js("return [document.querySelector('[data-at]').value, document.querySelector('.dest [data-text]').value, document.querySelectorAll('.dest .check input:checked').length, document.querySelectorAll('.dest .chip.ok').length]"), [when, 'Свій текст', 0, 2]);
+  await shot('17-changed');
+  await click(`.dest[data-t="${own.id}"] [data-open]`);
+  for (let i = 0; i < 200 && !/5{19}$/.test(opened); i += 1) await wait(50);
+  assert.match(opened, /channels\/3{19}\/5{19}$/);
   await js("document.querySelector('.box [data-no]').click()");
   await call('removeRow', { list: 'targets', id: own.id });
   await js('await UI.refresh()');

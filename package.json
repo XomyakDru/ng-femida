@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Феміда NG — автономний застосунок для документів державної влади штату NG",
   "main": "src/main.js",
-  "discordClientId": "",
+  "discordClientId": "1579194448020242502",
   "author": "NG Femida",
   "license": "MIT",
   "private": true,

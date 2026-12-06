@@ -1,0 +1,341 @@
+// Прохід застосунку як користувач: npm run smoke. Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
+const { app, BrowserWindow, clipboard, session, shell } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { people, samples } = require('./samples');
+const { SIDES } = require('../src/engine/positions');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
+const shots = process.argv.slice(2).find((x) => !x.startsWith('-') && x !== 'test/smoke.js' && path.isAbsolute(x));
+app.setPath('userData', path.join(dir, 'data'));
+app.setPath('documents', path.join(dir, 'docs'));
+fs.mkdirSync(path.join(dir, 'docs'));
+require('../package.json').discordClientId = '1'.repeat(19);
+require('../src/main');
+
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+let wc;
+const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`, true);
+const until = async (code, what) => {
+  for (let i = 0; i < 100; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
+  throw new Error(`Не дочекалися: ${what ?? code}`);
+};
+const click = async (sel) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`document.querySelector(${JSON.stringify(sel)}).click()`); };
+const fill = async (sel, value) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));`); };
+const call = async (name, arg) => { const r = await js(`return femida.call(${JSON.stringify(name)}, ${JSON.stringify(arg ?? {})})`); assert.ok(r.ok, `${name}: ${r.error}`); return r.value; };
+const shot = async (name) => { if (!shots) return; await wait(350); fs.writeFileSync(path.join(shots, `${name}.png`), (await wc.capturePage()).toPNG()); };
+const field = (k, inner = '[data-v]') => `[data-fields] > [data-k="${k}"] ${inner}`;
+const pdfPages = (file) => (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length;
+
+async function run() {
+  await app.whenReady();
+  while (!BrowserWindow.getAllWindows()[0]) await wait(50);
+  const win = BrowserWindow.getAllWindows()[0];
+  wc = win.webContents;
+  const problems = [];
+  wc.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') problems.push(e.message); });
+  await until("document.querySelector('.pickside')", 'вітання');
+  await shot('01-welcome');
+
+  // Перший запуск: прокурор
+  await click('[data-s=ogp]');
+  await fill('[name=name]', 'Юрій Макет');
+  await fill('[name=passport]', '107');
+  await fill('[name=position]', 'pros');
+  await shot('02-profile');
+  await click('.start .pri');
+  await until("document.querySelector('.tile')", 'каталог');
+  await shot('03-create');
+
+  for (const p of people) await call('savePerson', p);
+
+  // Документ через форму
+  await click('[data-type=post]');
+  await until("document.querySelector('[data-desk] article.sheet')", 'бланк');
+  await fill(field('kind', 'select'), 'open');
+  await fill(field('text'), 'за результатами розгляду матеріалів НПУ,\n- Відкрити кримінальне провадження щодо **Петра Умовного** за ч. 1 ст. 5 КК штату NG.\n- Доручити НПУ проведення слідчих дій та надати звіт протягом 24 годин.\n- Контроль за виконанням залишаю за собою.');
+  await until("document.querySelector('.note.ok')", 'форма заповнена');
+  await shot('04-editor-ogp');
+  // Редактор аркуша: справжня миша — герб, напрямна по центру, скасування
+  const at = (k) => js(`const r = [...document.querySelectorAll('[data-desk] [data-b]')].find((e) => e.dataset.b === '${k}').getBoundingClientRect(); const s = document.querySelector('[data-desk] article.sheet').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, mid: s.left + s.width / 2, z: s.width / 794 }`);
+  const mouse = async (type, x, y, extra = {}) => { wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1, ...(type === 'mouseMove' ? { modifiers: ['leftButtonDown'] } : {}), ...extra }); await wait(25); };
+  const dragTo = async (k, x, y, name) => { const a = await at(k); await mouse('mouseDown', a.x, a.y); await mouse('mouseMove', (a.x + x) / 2, (a.y + y) / 2); await mouse('mouseMove', x, y); if (name) await shot(name); await mouse('mouseUp', x, y); await wait(80); return a; };
+  const arms = await at('arms');
+  await dragTo('arms', arms.x - 120, arms.y + 10);
+  assert.ok(Math.abs((await at('arms')).x - arms.x + 120) < 8, 'герб пересунуто');
+  await dragTo('arms', arms.mid + 3, arms.y + 14, '18-guides');
+  assert.ok(Math.abs((await at('arms')).x - arms.mid) < 0.6, 'герб прилип до центру');
+  await js("document.querySelector('[data-do=undo]').click()");
+  assert.ok(Math.abs((await at('arms')).x - arms.x + 120) < 8, 'скасовано');
+  await js("document.querySelector('[data-do=undo]').click()");
+  assert.ok(Math.abs((await at('arms')).x - arms.x) < 0.6);
+  assert.equal(await js("return document.querySelectorAll('[data-desk] .over .sel').length"), 1);
+  // Зміна тексту на місці подвійним натисканням
+  const p1 = await at('p4');
+  for (const n of [1, 2]) { await mouse('mouseDown', p1.x, p1.y, { clickCount: n }); await mouse('mouseUp', p1.x, p1.y, { clickCount: n }); }
+  await until("document.querySelector('[contenteditable=true]')", 'текст на аркуші');
+  await js("document.execCommand('insertText', false, 'Відкрити провадження щодо Петра Зміненого.')");
+  await js("document.activeElement.blur()");
+  await until("document.querySelector('[data-desk]').textContent.includes('Петра Зміненого')", 'текст змінено');
+  // Новий абзац перед ним у формі: змінений текст лишається своєму абзацу
+  await js(`const t = document.querySelector(${JSON.stringify(field('text'))}); t.value = t.value.replace('НПУ,\\n', 'НПУ,\\n- Ще один пункт.\\n'); t.dispatchEvent(new Event('input', { bubbles: true }));`);
+  await until("document.querySelector('[data-desk]').textContent.includes('Ще один пункт')", 'новий абзац');
+  assert.ok(await js("return document.querySelector('[data-desk]').textContent.includes('Петра Зміненого')"));
+  await js("document.querySelector('[data-do=text]').click(); document.execCommand('insertText', false, 'Копія'); document.activeElement.blur();");
+  await until("document.querySelector('[data-desk] .xtext')?.textContent === 'Копія'", 'власний напис');
+  await wait(400);
+  await shot('19-arranged');
+  for (const w of [1440, 1300, 1200, 1080]) {
+    win.setSize(w, 680);
+    await wait(300);
+    assert.ok(await js("const b = document.querySelector('.sheetbar'); return b.scrollHeight <= b.clientHeight"), `панель уміщується: ${w}`);
+  }
+  await shot('24-small');
+  win.setSize(1440, 900);
+  await wait(300);
+  // Чернетка зберігається сама й зникає після підписання
+  await wait(1200);
+  assert.equal((await call('state')).drafts.length, 1);
+  await click('[data-sign]');
+  await until("document.querySelector('[data-a=png]')", 'документ підписано');
+  assert.equal((await call('state')).drafts.length, 0);
+  await shot('05-doc-ogp');
+  const first = (await call('state')).docs[0];
+  const png = await call('savePng', { id: first.id });
+  assert.equal(png.count, 1);
+  const head = fs.readFileSync(png.file);
+  assert.deepEqual([head.readUInt32BE(16), head.readUInt32BE(20)], [1588, 2246]);
+  assert.equal(pdfPages((await call('savePdf', { id: first.id })).file), 1);
+  if (shots) fs.copyFileSync(png.file, path.join(shots, 'sheet-post.png'));
+  assert.match(await js(`return Paper.plain((await femida.call('view', { id: ${JSON.stringify(first.id)} })).value)`), /Петра Зміненого/);
+  // Підписаний документ: печатку пересунуто, зміна збережена
+  await click('[data-a=arrange]');
+  await js("const d = document.querySelector('[data-desk]'); d.scrollTop = d.scrollHeight;");
+  await wait(200);
+  const seal = await at('seal');
+  await dragTo('seal', seal.x - 150, seal.y - 60);
+  await shot('20-signed-arrange');
+  assert.ok((await call('view', { id: first.id })).layout.items.seal.dx < -50);
+  await click('[data-ready]');
+  await until("document.querySelector('.sheetbar.hidden')", 'редагування завершено');
+
+  // Зауваження за законом: обвинувальний акт без затвердження
+  await js("UI.go('edit', { type: 'obv', input: { court: 'first', text: '- Визнати **Петра Умовного** винним' } })");
+  await until("document.querySelector('.note.warn')", 'зауваження');
+  await click('[data-sign]');
+  await until("document.querySelector('.box')", 'вікно зауваження');
+  await shot('06-law');
+  await click('[data-no]');
+  await until("!document.querySelector('.box') && !document.querySelector('[data-sign]').disabled", 'вікно закрито');
+  await fill('[name=approver]', 'Ірина Затверджувач');
+  await click('[data-sign]');
+  await until("document.querySelector('[data-a=png]') && document.querySelector('.foot').textContent.includes('затверджено: Ірина Затверджувач')", 'затверджений акт');
+
+  // Анулювання
+  await click('[data-a=annul]');
+  await fill('.box textarea', 'Помилка в тексті');
+  await click('.box [data-ok]');
+  await until("document.querySelector('.kv')?.textContent.includes('Акт про анулювання')", 'акт про анулювання');
+
+  // Суд: другий профіль
+  await click('[data-swap]');
+  await click('[data-s=court]');
+  await fill('[name=name]', 'Леся Тестова');
+  await fill('[name=position]', 'judge_appeal');
+  await click('.start .pri');
+  await until("document.body.dataset.side === 'court' && document.querySelector('.tile')", 'суд');
+  await shot('07-create-court');
+  const pen = await js("const c = document.createElement('canvas'); c.width = 600; c.height = 240; const x = c.getContext('2d'); x.fillStyle = '#f4f2ee'; x.fillRect(0, 0, 600, 240); x.strokeStyle = '#1b2d6a'; x.lineWidth = 7; x.beginPath(); x.moveTo(60, 160); x.bezierCurveTo(150, 20, 190, 260, 280, 110); x.bezierCurveTo(330, 40, 380, 220, 540, 90); x.stroke(); return Paper.sigProcess(c.toDataURL())");
+  await call('saveProfileImage', { side: 'court', kind: 'signature', image: pen });
+  const mark = await js("const c = document.createElement('canvas'); c.width = 500; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 500, 200); x.strokeStyle = x.fillStyle = '#b3212b'; x.lineWidth = 10; x.strokeRect(20, 20, 460, 160); x.font = '700 58px Arial'; x.textAlign = 'center'; x.fillText('КОПІЯ ВІРНА', 250, 120); return UI.stampImage(c.toDataURL(), true)");
+  const stamp = await call('saveStamp', { name: 'Копія вірна', image: mark });
+  const kase = await call('saveCase', { kind: 'criminal', court: 'first', title: 'Обвинувачення Петра Умовного за ч. 1 ст. 5 КК', plaintiffName: 'Офіс Генерального прокурора штату NG', defendantName: 'Петро Умовний', defendantPassport: '777' });
+
+  // Багатосторінковий вирок зі штампом
+  const long = Array.from({ length: 26 }, (_, i) => `Встановлена обставина ${i + 1}: суд дослідив докази, допитав свідків і дійшов висновку, що подія мала місце за описаних умов.`).join('\n\n');
+  const verdict = { case: kase.id, defendant: { name: 'Петро Умовний', passport: '777' }, articles: 'ч. 1 ст. 5 КК', verdict: 'guilty', punishment: 'позбавлення волі строком 4 роки', defense: 'lawyer', defender: 'Ігор Шаблон', descr: long, motive: long, extra: 'Речові докази знищити' };
+  await js(`UI.go('edit', { type: 'vyr', input: ${JSON.stringify(verdict)}, options: { stamps: [{ id: ${JSON.stringify(stamp.id)}, page: 99, x: 8, y: 70, w: 24 }] } })`);
+  await until("document.querySelector('.note.ok')", 'вирок заповнено');
+  const pages = await js("return document.querySelectorAll('[data-desk] article.sheet').length");
+  assert.ok(pages > 1);
+  // Перетягування штампа на перший аркуш
+  await js(`const d = document.querySelector('[data-desk]'); d.scrollTop = d.scrollHeight; const s = d.querySelector('.xstamp'); const r = s.getBoundingClientRect(); const ev = (t, x, y, el) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+    ev('pointerdown', r.left + 5, r.top + 5, s); d.scrollTop = 0; const p = d.querySelector('article.sheet').getBoundingClientRect(); ev('pointermove', p.left + p.width * 0.6, p.top + p.height * 0.05, window); ev('pointerup', 0, 0, window);`);
+  await wait(500);
+  assert.equal(await js("return document.querySelector('[data-desk] article.sheet').querySelectorAll('.xstamp').length"), 1);
+  await js("document.querySelectorAll('details.more')[0].open = true; document.querySelector('[data-form]').scrollTop = 1e6;");
+  await shot('08-editor-court');
+  // Підпис — на попередній аркуш
+  await js("document.querySelector('.work').classList.add('wide')");
+  await wait(150);
+  await js("const d = document.querySelector('[data-desk]'); d.scrollTop = [...d.querySelectorAll('article.sheet')].at(-1).offsetTop * 1; [...d.querySelectorAll('article.sheet')].at(-1).scrollIntoView();");
+  await js("const d = document.querySelector('[data-desk]'); d.scrollTop -= 260;");
+  await wait(100);
+  const hand = await js("const d = document.querySelector('[data-desk]'); const b = (e) => e.getBoundingClientRect(); const h = b(d.querySelector('[data-b=hand]')); const pre = b([...d.querySelectorAll('article.sheet')].at(-2)); return { y: pre.bottom - 120, x: pre.left + 200, inside: h.top < innerHeight }");
+  if (hand.inside) {
+    await dragTo('hand', hand.x, hand.y);
+    assert.equal(await js("const d = document.querySelector('[data-desk]'); return [...d.querySelectorAll('article.sheet')].indexOf(d.querySelector('[data-b=hand]').closest('article'))"), pages - 2);
+    await shot('21-other-sheet');
+    await js("document.querySelector('[data-do=undo]').click()");
+  } else throw new Error('підпис поза вікном');
+  await js("document.querySelector('.work').classList.remove('wide')");
+  await wait(200);
+  await click('[data-sign]');
+  await until("document.querySelector('[data-a=png]')", 'вирок підписано');
+  const v = (await call('state')).docs[0];
+  const many = await call('savePng', { id: v.id });
+  assert.equal(many.count, pages);
+  assert.equal(pdfPages((await call('savePdf', { id: v.id })).file), pages);
+  for (const f of fs.readdirSync(path.dirname(many.file)).filter((x) => x.startsWith('ВИР') && x.endsWith('.png'))) {
+    const b = fs.readFileSync(path.join(path.dirname(many.file), f));
+    assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [1588, 2246], f);
+    if (shots) fs.copyFileSync(path.join(path.dirname(many.file), f), path.join(shots, `sheet-${f}`));
+  }
+  await shot('09-doc-court');
+  await call('copyText', { text: 'Текст' });
+  assert.equal(await clipboard.readText(), 'Текст');
+  await call('copyPage', { id: v.id, page: 0 });
+  assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
+
+  // Публікація: два сервери Discord одним натисканням, форум — у браузері
+  const got = [];
+  session.fromPartition('send').protocol.handle('https', async (req) => {
+    const form = await req.formData();
+    got.push({ url: req.url, ...JSON.parse(form.get('payload_json')), files: await Promise.all(v.pages.map(async (_, i) => Buffer.from(await form.get(`files[${i}]`).arrayBuffer()))) });
+    return new Response('{"id":"1","channel_id":"2"}', { headers: { 'content-type': 'application/json' } });
+  });
+  v.pages = Array(pages).fill(0);
+  let opened = '';
+  shell.openExternal = async (url) => { opened = url; };
+  await js("await UI.go('publish')");
+  await shot('13-publish-empty');
+  const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
+  for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) {
+    await click('[data-new]');
+    await fill('.box [name=name]', name);
+    await fill('.box [name=url]', url);
+    if (name.includes('ДВВ')) await shot('14-target');
+    await click('.box [data-ok]');
+    await until(`!document.querySelector('.box') && document.querySelector('.main').textContent.includes(${JSON.stringify(name)})`, name);
+  }
+  await call('saveTarget', { kind: 'forum', name: 'Форум NG · Судова влада', url: 'https://forum.ng-gta5.com/forums/412', text: '{текст}', types: [], on: true });
+  await js("await UI.go('publish')");
+  await shot('15-publish');
+  await js(`await UI.go('doc', { id: ${JSON.stringify(v.id)} })`);
+  await click('[data-a=publish]');
+  await until("document.querySelectorAll('.dest').length === 3", 'вікно публікації');
+  await shot('16-send');
+  await click('.box [data-ok]');
+  await until("document.querySelectorAll('.dest .chip.ok').length === 2", 'надіслано на два сервери');
+  assert.deepEqual(got.map((x) => new URL(x.url).pathname.split('/')[3][0]), ['1', '2']);
+  assert.deepEqual([got[0].content, got[0].username], ['**ВИРОК № ВИР-001**\nВирок у справі щодо Петро Умовний', 'Леся Тестова']);
+  assert.ok(got.every((x) => x.files.length === pages && x.files.every((b) => b.readUInt32BE(16) === 1588)));
+  await click('.dest [data-open]');
+  await until("document.querySelector('#toasts').textContent.includes('Текст скопійовано')", 'форум відкрито');
+  assert.equal(opened, 'https://forum.ng-gta5.com/forums/412');
+  assert.match(await clipboard.readText(), /^ВИРОК ІМЕНЕМ ШТАТУ NG № ВИР-001/);
+  assert.equal((await call('prepareDrag', { id: v.id })).count, pages);
+  await shot('17-sent');
+  await js("document.querySelector('.box [data-no]').click()");
+  // Заплановане: надходить саме, нагадування — для форуму
+  const jobs = async () => (await call('state')).jobs;
+  const [auto] = (await call('state')).targets;
+  await click('[data-a=publish]');
+  await js(`document.querySelector('.dest .check input').checked = true; const t = document.querySelector('[data-at]'); t.value = UI.localTime(Date.now() + 7200000); t.dispatchEvent(new Event('input')); document.querySelector('[data-remind]').click();`);
+  await until("document.querySelector('#toasts').textContent.includes('Нагадаю')", 'нагадування');
+  assert.match(await js("return document.querySelector('.box [data-ok]').textContent"), /Запланувати/);
+  await shot('22-schedule');
+  await click('.box [data-ok]');
+  await until("document.querySelectorAll('.veil').length === 2", 'повтор у те саме місце');
+  await js("[...document.querySelectorAll('[data-ok]')].at(-1).click()");
+  await until("document.querySelector('#toasts').textContent.includes('Заплановано')", 'заплановано');
+  await js("document.querySelector('.box [data-no]').click()");
+  assert.equal((await jobs()).length, 2);
+  await js("await UI.go('publish')");
+  await shot('23-jobs');
+  const plan = (await jobs()).find((j) => j.to === auto.id);
+  await call('sendJob', { id: plan.id });
+  for (let i = 0; i < 100 && (await jobs()).length > 1; i += 1) await wait(50);
+  assert.deepEqual([got.length, (await jobs()).length], [3, 1]);
+  await call('removeJob', { id: (await jobs())[0].id });
+  await js(`await UI.go('doc', { id: ${JSON.stringify(v.id)} })`);
+  // Номер підписаного документа
+  await click('[data-a=no]');
+  await fill('.box [name=regNo]', '00-14');
+  await click('.box [data-ok]');
+  await until("document.querySelector('.doc .top h2')?.textContent === '00-14'", 'номер змінено');
+
+  for (const p of ['journal', 'cases', 'people', 'sign', 'settings']) { await js(`await UI.go('${p}')`); await shot(`10-${p}`); }
+  await js('UI.caseModal(UI.state.cases[0])');
+  await shot('11-case');
+  await js("document.querySelector('.box [data-no]').click()");
+  await js("await UI.go('edit', { type: 'ukh', input: { kind: 'composition' } })");
+  await wait(400);
+  await shot('12-ukh');
+  // Ручна правка: текст бланка береться з поля
+  await js(`await UI.go('edit', { type: 'sud', input: { kind: 'civil', case: ${JSON.stringify(kase.id)}, decision: 'yes', descr: 'а', motive: 'б' } })`);
+  await until("document.querySelector('.note.ok')", 'рішення заповнено');
+  await js("document.querySelectorAll('details.more')[1].open = true");
+  await click('[data-on]');
+  await fill('[data-over] [name=body]', 'Зовсім інший текст.');
+  await until("document.querySelector('[data-desk]').textContent.includes('Зовсім інший текст.')", 'ручна правка');
+  await js("await UI.go('create')");
+  assert.ok((await call('state')).drafts.some((d) => d.options.override?.body === 'Зовсім інший текст.'), 'чернетка з ручною правкою');
+
+  // Уряд: вибір органу, «Назад», заступник міністра з міністерством, указ і кадровий акт
+  await click('[data-swap]');
+  await shot('25-sides');
+  await click('[data-back]');
+  await until("document.body.dataset.side === 'court' && document.querySelector('.tile')", 'повернулися до суду');
+  await click('[data-swap]');
+  await click('[data-s=gov]');
+  await fill('[name=name]', 'Ніна Бланк');
+  await fill('[name=position]', 'dep_min');
+  await until("!document.querySelector('[data-m]').classList.contains('hidden')", 'міністерство');
+  await fill('[name=ministry]', 'mf');
+  await shot('26-profile-gov');
+  await fill('[name=position]', 'pm');
+  assert.ok(await js("return document.querySelector('[data-m]').classList.contains('hidden')"));
+  await click('.start .pri');
+  await until("document.body.dataset.side === 'gov' && document.querySelector('[data-type=ukz]')", 'каталог уряду');
+  assert.equal(await js("return Boolean(document.querySelector('[data-go=cases]'))"), false);
+  await shot('27-create-gov');
+  const guard = (await call('state')).people.find((p) => p.name === people[2].name);
+  await js(`UI.go('edit', { type: 'ukz_appoint', input: { action: 'appoint', person: ${JSON.stringify(guard.id)}, position: 'udo_head', basis: 'за результатами відбору' } })`);
+  await until("document.querySelector('.note.ok')", 'указ заповнено');
+  await shot('28-ukz');
+  await click('[data-sign]');
+  await until("document.querySelector('.doc .top h2')?.textContent === 'УКЗ-001'", 'указ підписано');
+  await shot('29-ukz-doc');
+  await js("UI.go('edit', { type: 'hr_suspend' })");
+  await fill(field('person', 'input'), people[2].name);
+  await until(`document.querySelector(${JSON.stringify(field('from', 'select'))}).value === '${people[2].position}'`, 'посада зі списку людей');
+  await shot('30-hr');
+  for (const [side, name, position] of [['ka', 'Олег Довірник', 'ka_head'], ['udo', 'Тарас Вартовий', 'udo_head']]) {
+    await call('saveProfile', { side, name, passport: '5', position });
+    await js("await UI.refresh(); await UI.go('create')");
+    await shot(`31-create-${side}`);
+  }
+
+  // Кожен вид документа відкривається у формі без помилок
+  const positions = [...new Set(samples.map((s) => s[0]))];
+  for (const position of positions) {
+    const [key, ministry] = position.split(':');
+    const side = Object.keys(SIDES).find((k) => SIDES[k].positions.includes(key));
+    await call('saveProfile', { side, name: 'Тест Підписант', passport: '1', position: key, ministry });
+    await js('await UI.refresh()');
+    for (const t of (await call('state')).catalogue) {
+      await js(`await UI.go('edit', { type: '${t.key}' })`);
+      await until("document.querySelector('[data-desk] article.sheet')", `${position} ${t.key}`);
+    }
+  }
+  assert.deepEqual(problems, []);
+  console.log('Прохід успішний');
+}
+
+run().then(() => 0, (e) => { console.error(e); return 1; }).then((code) => {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* теку ще тримає застосунок */ }
+  app.exit(code);
+});

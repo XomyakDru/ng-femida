@@ -1,0 +1,382 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { NOW, people, cases, samples } = require('./samples');
+const golden = require('./golden.json');
+const { Store } = require('../src/engine/store');
+const { Court, parseIndictment } = require('../src/engine/court');
+const { Docs, LawError } = require('../src/engine/docs');
+const { BY_KEY } = require('../src/engine/doctypes');
+const { SIDES } = require('../src/engine/positions');
+const { Targets, webhookUrl, discordApp } = require('../src/engine/targets');
+const { createSender, batches } = require('../src/sender');
+const { createLogin } = require('../src/discord');
+const { Scheduler } = require('../src/scheduler');
+const { cleanLayout, templateOf } = require('../src/engine/layout');
+
+Date.now = () => NOW;
+
+function setup(position, file = null) {
+  const store = new Store(file);
+  const [key, ministry = null] = position.split(':');
+  const side = Object.keys(SIDES).find((k) => SIDES[k].positions.includes(key));
+  store.data.settings.side = side;
+  Object.assign(store.data.settings.profiles[side], { name: 'Тест Підписант', passport: '1', position: key, ministry });
+  store.data.people = structuredClone(people);
+  store.data.cases = structuredClone(cases);
+  return { store, docs: new Docs(store, new Court(store)) };
+}
+
+test('кожен документ збігається з порталом дослівно', () => {
+  samples.forEach(([position, type, input], i) => {
+    const name = `${position} / ${type} / ${input.kind ?? input.court ?? ''} (${i})`;
+    const want = golden[i];
+    assert.ok(!want.error, `${name}: ${want.error}`);
+    const { docs } = setup(position);
+    const options = { approver: 'Юрій Макет' };
+    const p = docs.preview({ type, input, options });
+    assert.equal(p.missing, null, name);
+    assert.equal(p.law, null, name);
+    const d = docs.sign({ type, input, options });
+    for (const k of ['title', 'body', 'heading', 'organ', 'seal', 'formal', 'classification', 'signerTitle']) {
+      assert.deepEqual(d[k], want[k], `${name}: ${k}`);
+      assert.deepEqual(p.doc[k], want[k], `${name}: перегляд, ${k}`);
+    }
+    assert.equal(d.regNo, want.label === 'ЗАКОН' ? '1' : `${want.label}-001`, name);
+    assert.equal(docs.needsApproval(BY_KEY[type]), want.approval, name);
+  });
+});
+
+test('порожня форма кожного виду показує бланк без технічних слів', () => {
+  for (const position of Object.values(SIDES).flatMap((s) => s.positions).map((p) => (p === 'dep_min' ? 'dep_min:mju' : p))) {
+    const { docs } = setup(position);
+    for (const t of docs.catalogue()) {
+      // Порожня форма, а далі кожне значення кожного списку окремо
+      for (const input of [{}, ...t.fields.flatMap((f) => (f.type === 'sel' ? f.options.map((o) => ({ [f.k]: o.v })) : []))]) {
+        const p = docs.preview({ type: t.key, input });
+        const name = `${position} ${t.key} ${JSON.stringify(input)}`;
+        assert.ok(p.missing, name);
+        assert.doesNotMatch(JSON.stringify(p.doc), /undefined|NaN|\[object|"null/, name);
+      }
+    }
+  }
+});
+
+test('кадрові акти: межі повноважень', () => {
+  const person = { name: 'Дарина Приклад', passport: '102' };
+  const sign = (position, type, input, force = false) => setup(position).docs.sign({ type, input: { person, ...input }, force });
+  assert.throws(() => sign('judge', 'hr_appoint', { to: 'court_sec' }), LawError);
+  assert.throws(() => sign('judge', 'hr_appoint', { to: 'judge', approvedBy: 'х' }), LawError);
+  assert.throws(() => sign('judge', 'hr_dismiss', { from: 'court_sec', ground: 'х' }), /посада не видає/);
+  assert.throws(() => sign('judge_appeal', 'hr_suspend', { from: 'judge', hours: 24, ground: 'х' }), /ухвалою Апеляційного суду/);
+  assert.throws(() => sign('kau', 'hr_reprimand', { from: 'trainee', kind: 'strict', violation: 'х' }), LawError);
+  assert.throws(() => sign('kau', 'hr_suspend', { from: 'trainee', hours: 72, ground: 'х' }), /не більше 48/);
+  assert.throws(() => sign('pm', 'hr_dismiss', { from: 'lawyer', ground: 'х' }), /Міністр юстиції/);
+  assert.throws(() => sign('min_mf', 'hr_appoint', { to: 'dep_min:mo' }), LawError);
+  assert.equal(sign('kau', 'hr_suspend', { from: 'trainee', hours: 72, ground: 'х' }, true).regNo, 'РОЗ-001');
+  // Заступники міністрів кадрових актів не видають, крім заступника Міністра юстиції щодо адвокатів
+  const keys = (position) => setup(position).docs.catalogue().filter((t) => t.group === 'hr').map((t) => t.key);
+  assert.deepEqual(keys('dep_min:mf'), []);
+  assert.deepEqual(keys('dep_min:mju'), ['hr_reprimand', 'hr_lift', 'hr_suspend', 'hr_dismiss']);
+  for (const p of Object.values(SIDES).flatMap((s) => s.positions)) {
+    for (const t of setup(p === 'dep_min' ? 'dep_min:mju' : p).docs.catalogue()) for (const f of t.fields) assert.ok(!f.options || f.options.length, `${p} ${t.key}: порожній список «${f.label}»`);
+  }
+});
+
+test('анулювання: указ — указом, решта — актом свого органу', () => {
+  const annul = (position, type, input) => { const { docs } = setup(position); return docs.annul(docs.sign({ type, input }).id, 'Помилка в тексті'); };
+  const ukz = annul('pm', 'ukz', { title: 'Про щось', points: 'Пункт' });
+  assert.deepEqual([ukz.regNo, ukz.heading[0], ukz.body[1], ukz.formal], ['УКЗ-002', 'УКАЗ', 'ПОСТАНОВЛЯЮ:', true]);
+  const nak = annul('dep_min:mf', 'nak', { title: 'Про щось', points: 'Пункт' });
+  assert.deepEqual([nak.regNo, nak.organ, nak.signerTitle], ['НАК-002', 'МІНІСТЕРСТВО ФІНАНСІВ ШТАТУ NG', 'Заступник Міністра (МФ)']);
+  assert.equal(annul('ka_head', 'roz', { category: 'Кадрове', title: 'Про щось', points: 'Пункт' }).heading[1], 'Голови Державної Колегії Адвокатів');
+  assert.equal(setup('pm').docs.sign({ type: 'law', input: { title: 'Про щось', text: 'Стаття 1', adoptedAt: NOW } }).regNo, '1');
+});
+
+test('акт прокурорської перевірки', () => {
+  const { docs } = setup('gp');
+  const d = docs.sign({ type: 'act_inspect', input: { org: 'НПУ', kind: 'Планова', basisNo: 'ПОСТ-014', at: NOW, head: 'p7', subject: ['Службова документація'], level: 'добрий', findings: 'немає' } });
+  assert.equal(d.regNo, 'СЛ-001');
+  assert.equal(d.classification, 'ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ');
+  assert.equal(d.body[1], 'Голова комісії: Генеральний прокурор штату NG Юрій Макет.');
+  assert.equal(d.body.at(-1), 'Прокурорський припис не виносився.');
+});
+
+test('приховані поля не заважають підписати', () => {
+  const { docs } = setup('judge_appeal');
+  // Спершу обирали перенесення, потім передумали
+  const d = docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c2', postponeGround: 'composition', closed: true, descr: 'а', motive: 'б' } });
+  assert.equal(d.fields.postponeGround, undefined);
+});
+
+test('зауваження за законом можна пропустити, порожнє поле — ні', () => {
+  const { docs } = setup('judge');
+  const input = { kind: 'open', case: 'c2', hearingAt: NOW + 3600e3, place: 'Капітолій', descr: 'а', motive: 'б' };
+  assert.throws(() => docs.sign({ type: 'ukh', input }), LawError);
+  assert.equal(docs.sign({ type: 'ukh', input, force: true }).status, 'published');
+  assert.throws(() => docs.sign({ type: 'ukh', input: { ...input, descr: '' }, force: true }), /Описова частина/);
+  const p = setup('pros').docs;
+  assert.throws(() => p.sign({ type: 'obv', input: { court: 'first', text: 'а' } }), LawError);
+  assert.equal(p.sign({ type: 'obv', input: { court: 'first', text: 'а' }, options: { approver: 'Юрій Макет' } }).approval.approverName, 'Юрій Макет');
+});
+
+test('номери: свій номер зсуває рахунок, повтор помічається, видалений звільняється', () => {
+  const { docs } = setup('pros');
+  const sign = (options = {}, force = false) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options, force });
+  assert.equal(sign().regNo, 'ПРП-001');
+  assert.equal(sign({ regNo: '№ ПРП-040' }).regNo, 'ПРП-040');
+  const last = sign();
+  assert.equal(last.regNo, 'ПРП-041');
+  assert.throws(() => sign({ regNo: 'ПРП-040' }), LawError);
+  docs.remove(last.id);
+  assert.equal(sign().regNo, 'ПРП-041');
+  assert.equal(sign({ regNo: '00-14' }).regNo, '00-14');
+  assert.equal(sign().regNo, 'ПРП-042');
+});
+
+test('справа: перший акт реєструє, рішення змінює стан', () => {
+  const { store, docs } = setup('judge');
+  const parts = { descr: 'а', motive: 'б' };
+  docs.sign({ type: 'ukh', input: { kind: 'open', case: 'c1', hearingAt: NOW + 30 * 3600e3, place: 'Капітолій', ...parts } });
+  const c = store.get('cases', 'c1');
+  assert.deepEqual([c.no, c.status, c.judgeName, c.hearing.place], ['1-001/2026', 'hearing', 'Тест Підписант', 'Капітолій']);
+  docs.sign({ type: 'sud', input: { kind: 'civil', case: 'c1', decision: 'yes', ...parts } });
+  assert.equal(c.status, 'decided');
+  assert.equal(c.docs.length, 2);
+});
+
+test('обвинувальний акт створює судову справу й закриває справу прокуратури', () => {
+  const { store, docs } = setup('gp');
+  const pc = docs.court.savePcase({ title: 'Матеріали НПУ', from: 'НПУ' });
+  docs.sign({ type: 'post', input: { kind: 'accept', text: 'а' }, options: { pcase: pc.id } });
+  assert.equal(pc.status, 'opened');
+  docs.sign({ type: 'obv', input: { court: 'first', text: '- Визнати **Петра Умовного** з номером паспорта 777 винним за ч. 1 ст. 5 КК' }, options: { pcase: pc.id } });
+  assert.equal(pc.status, 'court');
+  const c = store.list('cases').at(-1);
+  assert.deepEqual([c.defendant, c.title], [{ name: 'Петра Умовного', passport: '777' }, 'Обвинувачення Петра Умовного за ч. 1 ст. 5 (ОБВ-001)']);
+  assert.equal(parseIndictment('Визнати **А А А** та Визнати **Б Б Б** винними').count, 2);
+});
+
+test('анулювання окремим актом', () => {
+  for (const [position, type, input, no] of [['pros', 'prp', { org: 'НПУ', text: 'а' }, 'ПОСТ-001'], ['judge', 'ukh', { kind: 'close', case: 'c1', descr: 'а', motive: 'б' }, 'СУД-001']]) {
+    const { docs } = setup(position);
+    const d = docs.sign({ type, input });
+    assert.throws(() => docs.annul(d.id, ' '), /підставу/);
+    const act = docs.annul(d.id, 'Помилка в тексті.');
+    assert.equal(act.regNo, no);
+    assert.equal(act.body.at(-1), '2. Документ втрачає чинність з моменту оприлюднення цього акта.');
+    assert.match(act.body.at(-2), /Підстава: Помилка в тексті\.$/);
+    assert.equal(docs.view(d.id).status, 'annulled');
+    assert.throws(() => docs.annul(d.id, 'ще раз помилка'), /чинний/);
+  }
+});
+
+test('фраза про оприлюднення змінюється в тексті', () => {
+  const { store, docs } = setup('judge');
+  const input = { kind: 'close', case: 'c1', descr: 'а', motive: 'б' };
+  assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення на Державному порталі штату NG \(/);
+  store.data.settings.phrase = 'в офіційному каналі суду';
+  assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення в офіційному каналі суду \(/);
+  store.data.settings.phrase = '';
+  assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення \(ст/);
+});
+
+test('ручна правка тексту', () => {
+  const { docs } = setup('judge');
+  const input = { kind: 'close', case: 'c1', descr: 'а', motive: 'б' };
+  const { auto, doc } = docs.preview({ type: 'ukh', input });
+  const same = docs.preview({ type: 'ukh', input, options: { override: { on: true, ...auto } } }).doc;
+  for (const k of ['title', 'heading', 'body']) assert.deepEqual(same[k], doc[k]);
+  const d = docs.sign({ type: 'ukh', input, options: { override: { on: true, head1: 'ДОВІДКА', head2: '', title: 'Своя', signerTitle: 'В. о. судді', body: 'Перший\n\nДругий' } } });
+  assert.equal(d.signerTitle, 'В. о. судді');
+  assert.deepEqual([d.heading, d.title, d.body], [['ДОВІДКА'], 'Своя', ['Перший', 'Другий']]);
+});
+
+test('файл даних: перезапуск, пошкодження, резервна копія', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file = path.join(dir, 'дані', 'femida.json');
+  const { store, docs } = setup('pros', file);
+  docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' } });
+  docs.sign({ type: 'prp', input: { org: 'СБУ', text: 'б' } });
+  assert.equal(new Store(file).list('docs').length, 2);
+  fs.writeFileSync(file, '{"v":1,');
+  const back = new Store(file);
+  assert.equal(back.list('docs').length, 1);
+  back.save();
+  assert.equal(new Store(file).list('docs').length, 1);
+  assert.throws(() => back.replace({ hello: 1 }), /не файл даних/);
+  back.replace(JSON.parse(JSON.stringify(store.data)));
+  assert.equal(new Store(file).list('docs').length, 2);
+  fs.writeFileSync(file, 'x'); fs.writeFileSync(`${file}.bak`, 'y');
+  assert.equal(new Store(file).list('docs').length, 0);
+  assert.equal(fs.readdirSync(path.dirname(file)).filter((x) => x.includes('.broken-')).length, 2);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('нумерація: вигляд, продовження, зміна й звільнення номера', () => {
+  const { store, docs } = setup('pros');
+  const sign = (options) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options });
+  assert.equal(sign().regNo, 'ПРП-001');
+  docs.saveNumbering([{ label: 'ПРП', pre: '00-', next: '14', post: '/2026' }]);
+  const a = sign();
+  assert.equal(a.regNo, '00-14/2026');
+  assert.equal(sign({ regNo: '00-20/2026' }).regNo, '00-20/2026');
+  assert.equal(sign().regNo, '00-21/2026');
+  assert.equal(sign({ regNo: 'Б/Н' }).regNo, 'Б/Н');
+  const b = sign();
+  assert.equal(b.regNo, '00-22/2026');
+  docs.remove(b.id);
+  assert.equal(docs.numbering().find((r) => r.label === 'ПРП').next, '22');
+  assert.throws(() => docs.renumber(a.id, '00-20/2026'), LawError);
+  docs.renumber(a.id, '00-30/2026');
+  assert.equal(sign().regNo, '00-31/2026');
+  const act = docs.annul(a.id, 'Помилка в тексті');
+  docs.renumber(a.id, 'ПРП-7');
+  docs.renumber(act.id, 'ПОСТ-99');
+  assert.match(docs.view(act.id).body.join(' '), /Анулювати документ ПРП-7 «/);
+  assert.equal(docs.view(a.id).annul.docNo, 'ПОСТ-99');
+  for (const next of ['', '0', 'а', '-1']) assert.throws(() => docs.saveNumbering([{ label: 'ПРП', pre: '', next, post: '' }]), /від 1/);
+  store.replace(JSON.parse(JSON.stringify(store.data)));
+  assert.equal(sign().regNo, '00-32/2026');
+});
+
+test('місця публікації: адреси, шифрування, позначка', () => {
+  const { store, docs } = setup('pros');
+  const targets = new Targets(store, { lock: (x) => Buffer.from(x).toString('base64'), open: (x) => Buffer.from(x, 'base64').toString() });
+  const hook = `https://discord.com/api/webhooks/${'1'.repeat(19)}/${'a'.repeat(68)}`;
+  assert.equal(webhookUrl(hook.replace('discord.com/api', 'ptb.discord.com/api/v10')), hook);
+  for (const bad of ['', 'https://evil.com/api/webhooks/1/2', hook.replace('discord.com', 'discord.com.evil.com'), hook.replace('https', 'http'), `${hook}/../x`]) assert.equal(webhookUrl(bad), null, bad);
+  assert.equal(discordApp(`https://discord.com/channels/${'2'.repeat(19)}/${'3'.repeat(19)}`), `discord://-/channels/${'2'.repeat(19)}/${'3'.repeat(19)}`);
+  const { id } = targets.save({ kind: 'webhook', name: 'ДВВ', url: hook, on: true });
+  assert.doesNotMatch(JSON.stringify([targets.list(), store.data]), /webhooks/);
+  targets.save({ id, kind: 'webhook', name: 'ДВВ 2', url: '', on: true });
+  assert.equal(targets.webhook(id), hook);
+  assert.throws(() => targets.save({ kind: 'forum', name: 'а', url: 'javascript:alert(1)' }), /https/);
+  assert.throws(() => targets.save({ kind: 'discord', name: 'а', url: 'https://discord.com/app' }), /посилання на канал/);
+  const d = docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' } });
+  targets.mark(d, id); targets.mark(d, id);
+  assert.deepEqual(d.sent.map((x) => x.name), ['ДВВ 2']);
+});
+
+test('надсилання в Discord: порції, тема, повтор, помилки', async () => {
+  const sheet = (n, size = 10) => Array.from({ length: n }, (_, i) => ({ name: `${i}.png`, data: Buffer.alloc(size) }));
+  assert.deepEqual(batches(sheet(23)).map((x) => x.length), [10, 10, 3]);
+  assert.deepEqual(batches(sheet(3, 5e6)).map((x) => x.length), [1, 1, 1]);
+  const seen = [];
+  const replies = [[429, { retry_after: 0 }], [200, { channel_id: '77' }], [200, {}], [404, { code: 10015 }]];
+  const { send } = createSender(async (url, init) => {
+    seen.push([url, JSON.parse(init.body.get('payload_json')), [...init.body.keys()].length - 1]);
+    const [status, body] = replies.shift();
+    return new Response(JSON.stringify(body), { status });
+  });
+  await send('https://discord.com/api/webhooks/1/a', { text: 'Текст', name: 'Discord Юрій', thread: 'Тема', files: sheet(12) });
+  assert.deepEqual(seen.map((x) => x[2]), [10, 10, 2]);
+  assert.deepEqual([seen[1][1].username, seen[1][1].thread_name, seen[2][1].thread_name, seen[2][1].content], ['Юрій', 'Тема', undefined, '']);
+  assert.match(seen[2][0], /thread_id=77/);
+  await assert.rejects(send('https://discord.com/api/webhooks/1/a', { text: '', name: 'а', thread: '', files: sheet(1) }), /вебхук видалено/);
+  await assert.rejects(send('https://discord.com/api/webhooks/1/a', { text: 'а'.repeat(2001), name: 'а', thread: '', files: sheet(1) }), /задовгий/);
+});
+
+test('розташування на аркуші: межі, сміття, посилання, зразок', () => {
+  for (const bad of [null, [], 'x', {}, { items: { arms: {} }, extra: [{ id: '<b>' }], add: 'a' }]) assert.equal(cleanLayout(bad), null);
+  const l = cleanLayout({ items: { arms: { dx: 1e9, dy: 5.004, evil: 1 }, p1: { text: 'а', was: 'б' }, 'x"y': { dx: 1 }, ttl: { text: 'Нова', was: 'Стара', bold: true, color: 'red' } }, extra: [{ id: 'x1', page: 0, x: 5, y: 6, text: 'Напис' }], add: 2 });
+  assert.deepEqual(l.items, { arms: { dx: 900, dy: 5 }, p1: { text: 'а', was: 'б' }, ttl: { bold: true, text: 'Нова', was: 'Стара' } });
+  assert.deepEqual(templateOf(l), { items: { arms: { dx: 900, dy: 5 }, ttl: { bold: true } }, extra: l.extra, add: 0 });
+
+  const { store, docs } = setup('pros');
+  const d = docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options: { layout: { items: { ttl: { text: 'Див. https://x.test/a', was: 'т' } } } } });
+  assert.doesNotMatch(JSON.stringify(d.layout), /https/);
+  docs.saveLayout(d.id, { items: { arms: { dx: 3 } } }, []);
+  assert.deepEqual(docs.view(d.id).layout.items, { arms: { dx: 3 } });
+  docs.saveTemplate('prp', d.layout);
+  store.replace(JSON.parse(JSON.stringify(store.data)));
+  assert.deepEqual(docs.templates().prp.items, { arms: { dx: 3 } });
+  assert.equal(docs.saveTemplate('prp', null), false);
+  assert.deepEqual(docs.templates(), {});
+});
+
+test('заплановане: час, пропуск, немає зв’язку, анулювання, перезапуск', async () => {
+  const { store, docs } = setup('pros');
+  const hook = store.insert('targets', { side: 'ogp', kind: 'webhook', name: 'ДВВ', types: [] });
+  const forum = store.insert('targets', { side: 'ogp', kind: 'forum', name: 'Форум', types: [] });
+  const doc = docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' } });
+  const sent = [];
+  const told = [];
+  let error = null;
+  const make = () => new Scheduler(store, { send: async (j) => { if (error) throw error; sent.push(j.text); }, notify: (t) => told.push(t), changed: () => {} });
+  const s = make();
+  const real = Date.now;
+  let t = NOW;
+  Date.now = () => t;
+  try {
+    const add = (target, min, text = 'т') => s.add({ doc: doc.id, target: target.id, text, thread: '', at: NOW + min * 60000 });
+    assert.throws(() => add(hook, -5), /минув/);
+    add(hook, 5, 'перший');
+    add(hook, 10, 'другий');
+    add(forum, 10);
+    assert.equal(s.pending().length, 2);
+    await s.tick();
+    assert.deepEqual(sent, []);
+    t = NOW + 11 * 60000;
+    await s.tick(); await s.tick();
+    assert.deepEqual([sent, told, s.list().map((j) => j.state)], [['другий'], ['Надіслано', 'Час публікувати'], ['remind']]);
+    s.settle(doc.id, forum.id);
+    // Без інтернету — ще спроби, а за 15 хвилин рішення за людиною
+    add(hook, 20);
+    error = Object.assign(new Error('Немає зв’язку'), { offline: true });
+    t = NOW + 21 * 60000;
+    await s.tick();
+    assert.equal(s.list()[0].state, 'wait');
+    t = NOW + 36 * 60000;
+    await s.tick();
+    assert.deepEqual([s.list()[0].state, s.list()[0].error], ['missed', 'Немає зв’язку']);
+    // Відмова Discord не повторюється
+    error = new Error('Відмова');
+    s.now(s.list()[0].id);
+    await new Promise((r) => { setImmediate(r); });
+    assert.equal(s.list()[0].state, 'failed');
+    error = null;
+    s.move(s.list()[0].id, t + 60000);
+    docs.annul(doc.id, 'Помилка в тексті');
+    t += 120000;
+    await s.tick();
+    assert.match(s.list()[0].error, /анульовано/);
+    s.jobs()[0].state = 'sending';
+    assert.match(make().list()[0].error, /Перевірте канал/);
+    s.jobs()[0].state = 'failed';
+    s.forget('target', hook.id);
+    assert.deepEqual([s.list(), sent.length], [[], 1]);
+  } finally { Date.now = real; }
+});
+
+test('вхід через Discord: вибір каналу, чужа відповідь, скасування', async () => {
+  const hook = `https://discord.com/api/webhooks/${'1'.repeat(19)}/${'a'.repeat(68)}`;
+  const calls = [];
+  const request = async (url, init) => {
+    calls.push([url.split('/v10')[1], Object.fromEntries(new URLSearchParams(init.body))]);
+    return Response.json(url.endsWith('/token') ? { access_token: 'ключ', webhook: { url: hook } } : { id: '5', username: 'yurii', global_name: 'Юрій', avatar: 'abc' });
+  };
+  let page = null;
+  const visit = (query) => async (url) => {
+    page = new URL(url).searchParams;
+    const back = page.get('redirect_uri');
+    assert.equal((await fetch(`${back}?code=x&state=чужий`)).status, 404);
+    fetch(`${back}?${query}&state=${page.get('state')}`).catch(() => {});
+  };
+  const r = await createLogin({ clientId: '9', request, open: visit('code=abc') })();
+  assert.deepEqual(r, { url: hook, author: 'Юрій', avatar: 'https://cdn.discordapp.com/avatars/5/abc.png?size=256' });
+  assert.deepEqual(calls.map((x) => x[0]), ['/oauth2/token', '/users/@me', '/oauth2/token/revoke']);
+  assert.equal(calls[0][1].code, 'abc');
+  assert.equal(require('crypto').createHash('sha256').update(calls[0][1].code_verifier).digest('base64url'), page.get('code_challenge'));
+  await assert.rejects(createLogin({ clientId: '9', request, open: visit('error=access_denied') })(), /скасовано/);
+  // Друге натискання скасовує перше
+  let opened = 0;
+  const login = createLogin({ clientId: '9', request, open: async (url) => { opened += 1; if (opened === 2) await visit('error=access_denied')(url); } });
+  const first = assert.rejects(login(), /не завершено/);
+  await new Promise((ok) => { setTimeout(ok, 100); });
+  await assert.rejects(login(), /скасовано/);
+  await first;
+  await assert.rejects(createLogin({ clientId: '', request })(), /вимкнено/);
+});

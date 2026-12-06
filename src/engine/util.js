@@ -1,0 +1,61 @@
+// Дрібні помічники: час (Київ), гроші, ідентифікатори, помилки для користувача
+const crypto = require('crypto');
+
+const MIN = 60 * 1000;
+const H = 60 * MIN;
+const D = 24 * H;
+
+class UserError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const fail = (message, status) => { throw new UserError(message, status); };
+const must = (cond, message, status) => { if (!cond) fail(message, status); };
+
+const uid = () => crypto.randomBytes(6).toString('hex');
+const now = () => Date.now();
+
+const fmt = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const fmtDay = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric' });
+const when = (t) => (t ? fmt.format(new Date(t)).replace(',', '') : '—');
+const day = (t) => (t ? fmtDay.format(new Date(t)) : '—');
+const year = (t = now()) => Number(new Intl.DateTimeFormat('en', { timeZone: 'Europe/Kyiv', year: 'numeric' }).format(new Date(t)));
+
+const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('uk-UA').replace(/\s/g, ' ')}`;
+
+// Текст користувача: обрізаний, без керувальних символів
+const clean = (v, max = 4000) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
+const num = (v) => {
+  const n = Number(String(v ?? '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+// Мітка часу з київських «рік-місяць-день год:хв» (з урахуванням літнього часу)
+const KYIV_PARTS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function kyivTime(y, m, d, h = 0, mi = 0) {
+  const want = Date.UTC(y, m - 1, d, h, mi);
+  let t = want - 2 * H;
+  for (let i = 0; i < 3; i += 1) {
+    const p = Object.fromEntries(KYIV_PARTS.formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+    t += want - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  }
+  return t;
+}
+// Дата з форми: мітка часу або рядок «РРРР-ММ-ДД[THH:MM]» (київський час; без часу — кінець дня)
+function kyivParse(raw) {
+  if (Number(raw)) return Number(raw);
+  const m = String(raw ?? '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/);
+  if (m) return m[4] === undefined ? kyivTime(+m[1], +m[2], +m[3], 23, 59) : kyivTime(+m[1], +m[2], +m[3], +m[4], +m[5]);
+  return Date.parse(raw) || null;
+}
+
+// Паспорт (статік): лише цифри, від 1 до 7 знаків; пробіли й «#» на початку прибираються
+const PASSPORT_RE = /^\d{1,7}$/;
+const normPassport = (raw) => String(raw ?? '').replace(/\s+/g, '').replace(/^#+/, '');
+
+module.exports = { PASSPORT_RE, normPassport, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };

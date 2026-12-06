@@ -1,0 +1,46 @@
+/* Каркас: бічне меню й перехід між сторінками */
+(() => {
+  const { esc, $, $$ } = UI;
+  const root = $('#app');
+  const NAV = [['create', 'Створити', 'plus'], ['journal', 'Журнал', 'book'], ['cases', 'Справи', 'scale'], ['people', 'Люди', 'people'], ['sign', 'Підпис і печатки', 'pen'], ['publish', 'Публікація', 'send'], ['settings', 'Налаштування', 'gear']];
+  const PARENT = { edit: 'create', doc: 'journal' };
+  let now = ['create', {}];
+
+  function shell(page) {
+    const { settings, docs, people, cases, pcases } = UI.state;
+    const me = settings.profiles[settings.side];
+    // Справи ведуть лише суд і прокуратура
+    const nav = NAV.filter(([k]) => k !== 'cases' || ['court', 'ogp'].includes(settings.side));
+    const count = { journal: docs.length, people: people.length, cases: (settings.side === 'ogp' ? pcases : cases).length };
+    document.body.dataset.side = settings.side;
+    root.innerHTML = `<div class="shell"><nav class="side"><button class="who" data-go="settings"><img src="${UI.arms(settings.side)}" alt=""><span><b>${esc(me.name)}</b><small>${esc(UI.posTitle(me))}</small></span></button>
+      ${nav.map(([k, name, icon]) => `<button class="nav${(PARENT[page] ?? page) === k ? ' on' : ''}" data-go="${k}">${UI.icon(icon)}${name}${count[k] ? `<i>${count[k]}</i>` : ''}</button>`).join('')}
+      <button class="nav switch" data-swap>${UI.icon('swap')}Змінити орган</button></nav>
+      <main class="main${PARENT[page] ? ' full' : ''}"></main></div>`;
+    for (const b of $$('[data-go]', root)) b.onclick = () => UI.go(b.dataset.go);
+    $('[data-swap]', root).onclick = async () => { await UI.leaveEditor(); await UI.refresh(); UI.welcome(root); };
+    return $('.main', root);
+  }
+
+  UI.go = async (page, arg = {}) => {
+    await UI.leaveEditor();
+    await UI.refresh();
+    if (!UI.state.settings.side || !UI.state.ready) { UI.welcome(root); return; }
+    now = [page, arg];
+    const main = shell(page);
+    if (page === 'edit') UI.editor(main, arg);
+    else await UI.pages[page](main, arg);
+  };
+  UI.redraw = () => UI.go(...now);
+
+  // Перетягнутий у вікно файл не відкривається замість застосунку
+  for (const t of ['dragover', 'drop']) window.addEventListener(t, (e) => e.preventDefault());
+  window.addEventListener('unhandledrejection', (e) => UI.toast(`Щось пішло не так: ${e.reason?.message ?? e.reason}`, { bad: true }));
+
+  // Заплановане надіслано чи пропущено — список на сторінці оновлюється сам
+  window.femida.on('jobs', () => { if (now[0] === 'publish' && !$('.veil')) UI.redraw(); });
+  window.femida.on('open', (id) => { if (!$('.veil')) UI.go('doc', { id }); });
+
+  const first = location.hash.match(/^#doc=([\w-]+)$/);
+  if (first) UI.go('doc', { id: first[1] }); else UI.go('create');
+})();

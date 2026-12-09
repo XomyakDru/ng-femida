@@ -11,7 +11,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js server/test/*.test.js",
     "smoke": "electron test/smoke.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },

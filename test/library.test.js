@@ -7,7 +7,7 @@ const { Court } = require('../src/engine/court');
 const { Docs } = require('../src/engine/docs');
 const { SIDES } = require('../src/engine/positions');
 const { sample, hide, citizens } = require('../src/engine/sample');
-const { describe, docsAs, FORMS } = require('../src/engine/shelf');
+const { describe, docsAs, offer, FORMS } = require('../src/engine/shelf');
 const { createLibrary } = require('../src/library');
 
 function setup(position) {
@@ -144,4 +144,55 @@ test('сервер: вхід, перевірка, межі, скарги, ріш
   await cloud.tidy();
   await assert.rejects(ann.mine(), /Увійдіть/);
   assert.equal(ann.signedIn(), false);
+});
+
+test('полиця: що видає орган чи посада — для фільтрів сторінок', () => {
+  const pros = { side: 'ogp', position: 'pros', ministry: null };
+  const mine = offer('mine', pros);
+  const free = mine.find((x) => x.type === 'free');
+  assert.ok(free.forms.some((f) => f.label === 'ПОСТ' && f.form === 'Постанова прокурора'));
+  assert.equal(free.forms.some((f) => f.label === 'ВИР'), false, 'прокурор вироків не видає');
+  assert.ok(mine.every((x) => x.typeName && x.forms.length));
+  const court = offer('court', pros).map((x) => x.type);
+  assert.ok(court.includes('vyr') && !court.includes('post'));
+  assert.ok(offer('', pros).length >= offer('court', pros).length + mine.length - 2);
+  assert.deepEqual(offer('немає', pros), []);
+  // Те саме, що й describe: кожен вид із переліку посади — «mine»
+  for (const x of mine) for (const f of x.forms) assert.equal(describe({ type: x.type, label: f.label }, pros).mine, true, `${x.type} ${f.label}`);
+});
+
+test('застосунок і сервер: сторінки списку й «Корисно»', async (t) => {
+  const cloud = await fakeCloud(async () => ({ verdict: 'publish', reason: '' }));
+  t.after(cloud.stop);
+  const user = async (id) => {
+    let key = '';
+    const lib = createLibrary({ url: 'http://library.test', request: (url, init) => cloud.handle(new Request(url, { method: init.method, headers: init.headers, body: init.body })), session: { get: () => key, set: (v) => { key = v; } } });
+    if (id) await lib.login(`token-${id}-user${id}`);
+    return lib;
+  };
+  const [guest, ann, bob] = [await user(), await user(2), await user(3)];
+  const ids = [];
+  for (let n = 0; n < 5; n += 1) ids.push((await ann.share({ type: n % 2 ? 'post' : 'free', label: n % 2 ? 'ПОСТ' : 'НАК', title: `Зразок номер ${n}`, note: n === 3 ? 'Для Чергування' : '', payload: { input: { text: `Текст ${n}` } } })).id);
+
+  // Старий спосіб: усе одразу, без курсора
+  const old = await guest.list();
+  assert.deepEqual([old.items.length, 'next' in old], [5, false]);
+  const a = await guest.list({ limit: 2, sort: 'new' });
+  assert.equal(a.items.length, 2);
+  const b = await guest.list({ limit: 2, sort: 'new', after: a.next });
+  const c = await guest.list({ limit: 2, sort: 'new', after: b.next });
+  assert.equal(c.next, '');
+  assert.deepEqual(new Set([...a.items, ...b.items, ...c.items].map((x) => x.id)), new Set(ids));
+  assert.deepEqual((await guest.list({ type: 'post', label: 'ПОСТ' })).items.map((x) => x.title).sort(), ['Зразок номер 1', 'Зразок номер 3']);
+  assert.deepEqual((await guest.list({ q: 'чергування' })).items.map((x) => x.title), ['Зразок номер 3']);
+
+  await assert.rejects(guest.vote(ids[1], true), /Увійдіть/);
+  await assert.rejects(ann.vote(ids[1], true), /Свій/);
+  assert.deepEqual(await bob.vote(ids[1], true), { on: true, useful: 1 });
+  assert.equal((await bob.item(ids[1])).voted, true);
+  assert.equal((await guest.item(ids[1])).voted, false);
+  const top = await guest.list({ sort: 'useful', limit: 1 });
+  assert.deepEqual([top.items[0].id, top.items[0].useful], [ids[1], 1]);
+  assert.deepEqual(await bob.vote(ids[1], false), { on: false, useful: 0 });
+  assert.equal((await ann.mine()).items.find((x) => x.id === ids[1]).useful, 0);
 });

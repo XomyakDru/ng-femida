@@ -8,6 +8,11 @@ const PER_PERSON = 10;
 const PER_DAY = 150;
 const REPORTS = 3;
 const LIST = 2000;
+// Сторінка списку: типово й найбільше
+const PAGE = 50;
+const MAX_PAGE = 200;
+// Скільки рядків переглянути заради пошуку по тексту за один запит
+const SCAN = 2000;
 const MAX_BODY = 60000;
 const MAX_TEXT = 30000;
 const RETRY = 3;
@@ -58,7 +63,7 @@ async function login(env, { token }) {
 }
 
 // ---------- зразки ----------
-const COLUMNS = "id, type, label, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at";
+const COLUMNS = "id, type, label, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful";
 const all = async (q) => (await q.all()).results;
 const changed = async (q) => (await q.run()).meta.changes > 0;
 
@@ -99,6 +104,7 @@ async function share(env, me, body, review) {
 const remove = (env, id, reason = '') => env.DB.batch([
   env.DB.prepare("UPDATE items SET status = ?, reason = ?, payload = '{}' WHERE id = ?").bind(reason ? 'rejected' : 'gone', reason, id),
   env.DB.prepare('DELETE FROM reports WHERE item = ?').bind(id),
+  env.DB.prepare('DELETE FROM votes WHERE item = ?').bind(id),
 ]);
 
 async function report(env, me, { id, reason }) {
@@ -112,6 +118,62 @@ async function report(env, me, { id, reason }) {
   ]);
   return {};
 }
+
+/** «Корисно»: один голос від людини; за власний зразок голосувати не можна. */
+async function vote(env, me, { id, on }) {
+  const x = await env.DB.prepare("SELECT who FROM items WHERE id = ? AND status = 'published'").bind(String(id)).first();
+  must(x, 'Зразка вже немає.', 404);
+  must(x.who !== me.who, 'Свій зразок оцінити не можна.');
+  await env.DB.prepare(on === false ? 'DELETE FROM votes WHERE item = ? AND who = ?' : 'INSERT OR IGNORE INTO votes (item, who) VALUES (?, ?)').bind(String(id), me.who).run();
+  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM votes WHERE item = ?').bind(String(id)).first();
+  return { on: on !== false, useful: n };
+}
+
+// ---------- список ----------
+// Порядок і ключ курсора: після якого рядка продовжувати
+const ORDER = { new: ['at', 'id'], popular: ['taken', 'at', 'id'], useful: ['useful', 'at', 'id'] };
+const fold = (v) => String(v ?? '').toLowerCase();
+
+/** Сторінка списку: ?after=курсор&type=a,b&label=&since=&q=&sort=new|popular|useful&limit= */
+async function page(env, p) {
+  const sort = Object.hasOwn(ORDER, p.sort) ? p.sort : 'new';
+  const keys = ORDER[sort];
+  const limit = Math.min(MAX_PAGE, Math.max(1, Math.trunc(Number(p.limit)) || PAGE));
+  const types = String(p.type ?? '').split(',').filter((t) => /^\w{1,40}$/.test(t)).slice(0, 100);
+  const where = ["status = 'published'"];
+  const args = [];
+  if (types.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
+  if (/^[А-ЯІЇЄҐ]{1,8}$/.test(p.label ?? '')) { where.push('label = ?'); args.push(p.label); }
+  if (/^\d{1,15}$/.test(p.since ?? '')) { where.push('at > ?'); args.push(Number(p.since)); }
+  // Курсор — значення ключів останнього рядка: числа, а наприкінці id
+  let after = String(p.after ?? '').split('.');
+  must(after.length === 1 && !after[0] || (after.length === keys.length && after.slice(0, -1).every((x) => /^\d{1,15}$/.test(x)) && /^[0-9a-f-]{36}$/.test(after.at(-1))), 'Невірний запит.');
+  after = after[0] ? [...after.slice(0, -1).map(Number), after.at(-1)] : null;
+  // SQLite не зводить кирилицю до малих літер, тож текст шукаємо тут, переглядаючи рядки частинами
+  const q = fold(clean(p.q, 100));
+  const fits = (x) => !q || fold(`${x.title} ${x.note} ${x.author}`).includes(q);
+  const chunk = q ? 400 : limit + 1;
+  const items = [];
+  let scanned = 0;
+  let more = true;
+  while (items.length <= limit && more && scanned < SCAN) {
+    const sql = `SELECT * FROM (SELECT ${COLUMNS} FROM items WHERE ${where.join(' AND ')})${after ? ` WHERE (${keys.join(', ')}) < (${keys.map(() => '?').join(', ')})` : ''} ORDER BY ${keys.map((k) => `${k} DESC`).join(', ')} LIMIT ?`;
+    const rows = await all(env.DB.prepare(sql).bind(...args, ...(after ?? []), chunk));
+    scanned += rows.length;
+    more = rows.length === chunk;
+    for (const x of rows) {
+      after = keys.map((k) => x[k]);
+      if (fits(x) && items.push(x) > limit) break;
+    }
+  }
+  // Зайвий рядок лише показує, що далі ще щось є; курсор — останній показаний або останній переглянутий
+  const full = items.length > limit;
+  if (full) items.length = limit;
+  const last = full ? keys.map((k) => items.at(-1)[k]) : after;
+  return { items, next: (full || (more && scanned >= SCAN)) && last ? last.join('.') : '' };
+}
+
+const LIST_PARAMS = ['after', 'type', 'label', 'since', 'q', 'sort', 'limit'];
 
 // ---------- власник ----------
 async function desk(env) {
@@ -140,6 +202,7 @@ async function decide(env, { id, action, who }) {
     await env.DB.batch([
       env.DB.prepare('INSERT OR REPLACE INTO blocked (who, author, at) VALUES (?, ?, ?)').bind(item.who, item.author, Date.now()),
       env.DB.prepare('DELETE FROM reports WHERE item IN (SELECT id FROM items WHERE who = ?)').bind(item.who),
+      env.DB.prepare('DELETE FROM votes WHERE item IN (SELECT id FROM items WHERE who = ?1) OR who = ?1').bind(item.who),
       env.DB.prepare("UPDATE items SET status = 'gone', payload = '{}' WHERE who = ?").bind(item.who),
     ]);
   }
@@ -156,14 +219,16 @@ export async function tidy(env, review) {
 
 // ---------- запити ----------
 const open = {
-  'GET /list': async (env) => ({ items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
+  // Без параметрів — як для 1.1.0: усе одразу
+  'GET /list': async (env, p) => (LIST_PARAMS.some((k) => Object.hasOwn(p, k)) ? page(env, p) : { items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
   'POST /take': async (env, { id }) => { await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(String(id)).run(); return {}; },
   'POST /login': login,
 };
 const member = {
-  'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
+  'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
   'POST /share': share,
   'POST /report': report,
+  'POST /vote': vote,
   'POST /remove': async (env, me, { id }) => {
     must(await env.DB.prepare('SELECT 1 FROM items WHERE id = ? AND who = ?').bind(String(id), me.who).first(), 'Це не ваш зразок.', 403);
     await remove(env, String(id));
@@ -175,16 +240,16 @@ const owner = { 'GET /desk': desk, 'POST /decide': (env, _me, body) => decide(en
 async function item(env, req, id) {
   const x = await env.DB.prepare(`SELECT ${COLUMNS}, payload, status, who FROM items WHERE id = ? AND status IN ('published', 'hold', 'queue')`).bind(id).first();
   must(x, 'Зразка вже немає.', 404);
-  if (x.status !== 'published') {
-    const me = await session(env, req);
-    must(me.owner || me.who === x.who, 'Зразка вже немає.', 404);
-  }
+  // Опублікований можна взяти й без входу; з входом — ще й чи позначено «Корисно»
+  const me = x.status === 'published' ? await session(env, req).catch(() => null) : await session(env, req);
+  if (x.status !== 'published') must(me.owner || me.who === x.who, 'Зразка вже немає.', 404);
+  const voted = Boolean(me && await env.DB.prepare('SELECT 1 FROM votes WHERE item = ? AND who = ?').bind(id, me.who).first());
   const { who, status, payload, ...row } = x;
-  return { ...row, payload: JSON.parse(payload) };
+  return { ...row, voted, payload: JSON.parse(payload) };
 }
 
 async function read(req) {
-  if (req.method !== 'POST') return {};
+  if (req.method !== 'POST') return Object.fromEntries(new URL(req.url).searchParams);
   must(Number(req.headers.get('content-length') ?? 0) <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
   const text = await req.text();
   must(text.length <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
@@ -205,7 +270,7 @@ async function route(req, env, review) {
   must(Object.hasOwn(member, name) || Object.hasOwn(owner, name), 'Немає такої сторінки.', 404);
   const me = await session(env, req);
   if (Object.hasOwn(owner, name)) { must(me.owner, 'Це може лише власник бібліотеки.', 403); return owner[name](env, me, body); }
-  if (['POST /share', 'POST /report'].includes(name)) must(!(await env.DB.prepare('SELECT 1 FROM blocked WHERE who = ?').bind(me.who).first()), 'Власник бібліотеки закрив вам цю можливість.', 403);
+  if (['POST /share', 'POST /report', 'POST /vote'].includes(name)) must(!(await env.DB.prepare('SELECT 1 FROM blocked WHERE who = ?').bind(me.who).first()), 'Власник бібліотеки закрив вам цю можливість.', 403);
   return member[name](env, me, body, review);
 }
 

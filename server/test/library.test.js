@@ -1,0 +1,370 @@
+// Сервер бібліотеки: справжній server/src/library.js, база в пам’яті. Запуск: node --test "server/test/*.test.js" або npm test у server/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeServer, fakeLimit, doc } from './fake.js';
+
+const DAY = 24 * 3600e3;
+const ids = (r) => r.body.items.map((x) => x.id);
+
+test('вхід через Discord і перевірка сесії', async (t) => {
+  const s = fakeServer(t);
+  const boss = await s.post('/login', { token: 'token-1-boss' });
+  assert.equal(boss.status, 200);
+  assert.deepEqual([boss.body.author, boss.body.owner], ['boss', true]);
+  const ann = await s.login(2, 'ann');
+  assert.equal((await s.get('/mine', ann)).body.owner, false);
+  // Ідентифікатор Discord не зберігається й не потрапляє в сесію
+  assert.doesNotMatch(ann, /^2\./);
+
+  assert.equal((await s.post('/login', { token: 'token-666-x' })).status, 401, 'ключ іншого застосунку');
+  assert.equal((await s.post('/login', { token: 'зле' })).status, 400);
+  assert.equal((await s.post('/login', { token: 'token-unknown' })).status, 401);
+  assert.equal((await s.get('/mine')).status, 401);
+  assert.equal((await s.get('/mine', 'abc')).status, 401);
+  // Підробка: інше ім’я чи строк із тим самим підписом
+  const [who, until, name, sig] = ann.split('.');
+  assert.equal((await s.get('/mine', [who, until, 'boss', sig].join('.'))).status, 401);
+  assert.equal((await s.get('/mine', [who, String(Number(until) + 1), name, sig].join('.'))).status, 401);
+  assert.equal((await s.get('/mine', [who, until, name, sig.replace(/^./, (c) => (c === '0' ? '1' : '0'))].join('.'))).status, 401);
+  // Інший ключ сервера — інші підписи
+  s.env.SESSION_KEY = 'інший';
+  assert.equal((await s.get('/mine', ann)).status, 401);
+  s.env.SESSION_KEY = 'test';
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 61 * DAY);
+  assert.match((await s.get('/mine', ann)).body.error, /Увійдіть/);
+});
+
+test('Discord не відповідає: дві повторні спроби, тоді 503', async (t) => {
+  const s = fakeServer(t);
+  const r = await s.post('/login', { token: 'token-down' });
+  assert.equal(r.status, 503);
+  assert.equal(s.discord.length, 3);
+});
+
+test('поділитися: перевірка полів, розмір, повтор, межі за добу', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const boss = await s.login(1, 'boss');
+  assert.equal((await s.post('/share', doc(1))).status, 401);
+  assert.match((await s.post('/share', doc(1, { title: 'Так' }), ann)).body.error, /від 5 літер/);
+  assert.match((await s.post('/share', doc(1, { type: 'не так!' }), ann)).body.error, /пошкоджено/);
+  assert.match((await s.post('/share', doc(1, { payload: { input: 'текст' } }), ann)).body.error, /пошкоджено/);
+  assert.match((await s.post('/share', doc(1, { payload: { input: { text: 'а'.repeat(31000) } } }), ann)).body.error, /завеликий/);
+  const huge = await s.call('POST', '/share', { raw: JSON.stringify(doc(1, { note: 'а'.repeat(70000) })), key: ann });
+  assert.equal(huge.status, 413);
+  assert.equal((await s.call('POST', '/share', { raw: '[1]', key: ann })).status, 400);
+  assert.equal((await s.call('POST', '/share', { raw: '{зле', key: ann })).status, 400);
+
+  const a = await s.post('/share', { ...doc(1), label: 'ЗЛЕ1', anonymous: true, title: '  Зразок\u00001\u202e ' }, ann);
+  assert.equal(a.body.status, 'published');
+  const row = s.row(a.body.id);
+  assert.deepEqual([row.title, row.label, row.shown, row.author], ['Зразок 1', '', 0, 'ann']);
+  assert.equal((await s.get('/list')).body.items[0].author, '', 'ім’я анонімного автора не видно');
+  const dup = await s.post('/share', doc(1), boss);
+  assert.deepEqual([dup.status, dup.body.error], [409, 'Такий самий зразок уже є в бібліотеці.']);
+
+  // Межа на людину рахує й відхилені
+  s.reviewer = async () => ({ verdict: 'reject', reason: 'Ні' });
+  for (let n = 2; n <= 10; n += 1) assert.equal((await s.post('/share', doc(n), ann)).status, 200);
+  const over = await s.post('/share', doc(11), ann);
+  assert.deepEqual([over.status, /За добу можна надіслати 10/.test(over.body.error)], [429, true]);
+  // Відхилений текст не зберігається, тож його можна надіслати знову назавтра
+  assert.equal(s.row((await s.get('/mine', ann)).body.items.find((x) => x.title === 'Зразок 2').id).payload, '{}');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + DAY + 1000);
+  assert.equal((await s.post('/share', doc(2), ann)).status, 200);
+
+  // Власник не має особистої межі, але спільна — для всіх
+  s.reviewer = async () => ({ verdict: 'publish', reason: '' });
+  for (let n = 0; n < 148; n += 1) s.seed({ at: now + DAY });
+  assert.equal((await s.post('/share', doc(20), boss)).status, 200);
+  assert.equal((await s.post('/share', doc(21), boss)).status, 429);
+});
+
+test('рішення перевірки: publish, reject, hold, черга й tidy', async (t) => {
+  let seen = null;
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  s.reviewer = async (x) => { seen = x; return { verdict: 'reject', reason: 'Приберіть ім’я.' }; };
+  const r = await s.post('/share', { ...doc(1), anonymous: true }, ann);
+  assert.deepEqual([r.body.status, r.body.reason], ['rejected', 'Приберіть ім’я.']);
+  assert.deepEqual([seen.author, seen.payload.input.text], ['', 'Текст 1'], 'перевірка бачить те саме, що інші');
+  assert.equal(s.row(r.body.id).payload, '{}');
+
+  s.reviewer = async () => ({ verdict: 'hold', reason: 'Сумнів' });
+  const h = await s.post('/share', doc(2), ann);
+  assert.deepEqual([h.body.status, h.body.reason], ['hold', '']);
+  assert.equal(s.row(h.body.id).reason, 'Сумнів');
+
+  s.reviewer = async () => { throw new Error('кредити скінчилися'); };
+  const q = await s.post('/share', doc(3), ann);
+  assert.equal(q.body.status, 'queue');
+  assert.equal((await s.get('/list')).body.items.length, 0);
+  const mine = (await s.get('/mine', ann)).body.items;
+  assert.deepEqual(mine.map((x) => [x.title, x.status, x.reason]), [['Зразок 3', 'queue', ''], ['Зразок 2', 'hold', ''], ['Зразок 1', 'rejected', 'Приберіть ім’я.']]);
+
+  // Черга чекає дві хвилини після останньої спроби
+  s.reviewer = async () => ({ verdict: 'publish', reason: '' });
+  await s.tidy();
+  assert.equal(s.row(q.body.id).status, 'queue');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 3 * 60000);
+  await s.tidy();
+  assert.equal(s.row(q.body.id).status, 'published');
+  // Автор прибрав зразок, поки той чекав: перевірка його не повертає
+  s.reviewer = async () => { throw new Error('ні'); };
+  const w = await s.post('/share', doc(4), ann);
+  await s.post('/remove', { id: w.body.id }, ann);
+  s.reviewer = async () => ({ verdict: 'publish', reason: '' });
+  t.mock.method(Date, 'now', () => now + 10 * 60000);
+  await s.tidy();
+  assert.equal(s.row(w.body.id).status, 'gone');
+  // Через тиждень відхилене й прибране зникає з бази
+  t.mock.method(Date, 'now', () => now + 8 * DAY);
+  await s.tidy();
+  assert.equal(s.row(r.body.id), undefined);
+  assert.equal(s.row(w.body.id), undefined);
+  assert.ok(s.row(q.body.id));
+});
+
+test('скарги: три від різних людей ховають зразок, схвалене власником лишається', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const boss = await s.login(1, 'boss');
+  const a = (await s.post('/share', doc(1), ann)).body.id;
+  const b = (await s.post('/share', doc(2), ann)).body.id;
+  const [u3, u4, u5] = [await s.login(3), await s.login(4), await s.login(5)];
+  assert.equal((await s.post('/report', { id: a, reason: 'Погано складено' })).status, 401);
+  assert.match((await s.post('/report', { id: a, reason: 'ні' }, u3)).body.error, /Напишіть/);
+  assert.equal((await s.post('/report', { id: crypto.randomUUID(), reason: 'Погано складено' }, u3)).status, 404);
+  // Повторна скарга від тієї ж людини не рахується
+  for (const u of [u3, u3, u4]) assert.equal((await s.post('/report', { id: a, reason: 'Погано складено' }, u)).status, 200);
+  assert.ok(ids(await s.get('/list')).includes(a));
+  await s.post('/report', { id: a, reason: 'Погано складено' }, u5);
+  assert.equal(ids(await s.get('/list')).includes(a), false);
+  assert.equal(s.row(a).status, 'hold');
+  assert.equal((await s.post('/report', { id: a, reason: 'Ще раз погано' }, u3)).status, 404);
+  const desk = (await s.get('/desk', boss)).body;
+  assert.deepEqual(desk.items.map((x) => [x.id, x.reason, x.reports.length]), [[a, 'Скарги', 3]]);
+
+  await s.post('/decide', { id: b, action: 'keep' }, boss);
+  for (const u of [u3, u4, u5]) await s.post('/report', { id: b, reason: 'Погано складено' }, u);
+  assert.ok(ids(await s.get('/list')).includes(b), 'схвалене не ховається');
+  assert.ok((await s.get('/desk', boss)).body.items.some((x) => x.id === b), 'але скарги видно власникові');
+});
+
+test('власник: лишити, прибрати, заблокувати, розблокувати', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const boss = await s.login(1, 'boss');
+  const u3 = await s.login(3);
+  s.reviewer = async () => ({ verdict: 'hold', reason: 'Сумнів' });
+  const h = (await s.post('/share', doc(1), ann)).body.id;
+  s.reviewer = async () => ({ verdict: 'publish', reason: '' });
+  const p = (await s.post('/share', doc(2), ann)).body.id;
+  const own = (await s.post('/share', doc(3), boss)).body.id;
+
+  for (const [m, path] of [['GET', '/desk'], ['POST', '/decide']]) {
+    assert.equal((await s.call(m, path, { key: ann, body: m === 'POST' ? { id: h, action: 'keep' } : undefined })).status, 403);
+  }
+  assert.equal((await s.post('/decide', { id: h, action: 'keep' })).status, 401);
+  assert.match((await s.post('/decide', { id: h, action: 'зле' }, boss)).body.error, /Невідома/);
+  assert.equal((await s.post('/decide', { id: crypto.randomUUID(), action: 'keep' }, boss)).status, 404);
+  assert.deepEqual((await s.get('/desk', boss)).body.items.map((x) => x.id), [h]);
+
+  await s.post('/decide', { id: h, action: 'keep' }, boss);
+  assert.deepEqual([s.row(h).status, s.row(h).approved, s.row(h).reason], ['published', 1, '']);
+  await s.post('/decide', { id: h, action: 'remove' }, boss);
+  assert.deepEqual([s.row(h).status, s.row(h).payload], ['rejected', '{}']);
+  assert.equal((await s.get('/mine', ann)).body.items.find((x) => x.id === h).reason, 'Прибрав власник бібліотеки.');
+
+  assert.match((await s.post('/decide', { id: own, action: 'block' }, boss)).body.error, /власний/);
+  await s.post('/vote', { id: p, on: true }, u3);
+  await s.post('/vote', { id: own, on: true }, ann);
+  await s.post('/decide', { id: p, action: 'block' }, boss);
+  assert.equal(s.row(p).status, 'gone');
+  assert.deepEqual(ids(await s.get('/list')), [own]);
+  assert.equal((await s.get('/list')).body.items[0].useful, 0, 'голоси заблокованого зникли');
+  for (const [path, body] of [['/share', doc(4)], ['/report', { id: own, reason: 'Погано складено' }], ['/vote', { id: own, on: true }]]) {
+    assert.match((await s.post(path, body, ann)).body.error, /закрив/, path);
+  }
+  // Переглядати й прибирати своє заблокованому можна
+  assert.equal((await s.get('/mine', ann)).status, 200);
+  const [{ who, author }] = (await s.get('/desk', boss)).body.blocked;
+  assert.equal(author, 'ann');
+  await s.post('/decide', { action: 'unblock', who }, boss);
+  assert.equal((await s.post('/share', doc(4), ann)).body.status, 'published');
+});
+
+test('мої зразки й прибирання свого', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const u3 = await s.login(3);
+  const a = (await s.post('/share', doc(1), ann)).body.id;
+  const b = (await s.post('/share', doc(2), ann)).body.id;
+  await s.post('/share', doc(3), u3);
+  await s.post('/take', { id: a });
+  await s.post('/take', { id: a });
+  await s.post('/vote', { id: a, on: true }, u3);
+  const mine = (await s.get('/mine', ann)).body;
+  assert.deepEqual([mine.author, mine.owner], ['ann', false]);
+  assert.deepEqual(mine.items.map((x) => [x.id, x.taken, x.useful]), [[b, 0, 0], [a, 2, 1]]);
+  assert.equal('payload' in mine.items[0] || 'who' in mine.items[0], false);
+  assert.match((await s.post('/remove', { id: a }, u3)).body.error, /не ваш/);
+  await s.post('/remove', { id: a }, ann);
+  assert.deepEqual(ids(await s.get('/mine', ann)), [b]);
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM votes').get().n, 0);
+});
+
+test('хто бачить зразок', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const boss = await s.login(1, 'boss');
+  const u3 = await s.login(3);
+  const p = (await s.post('/share', doc(1), ann)).body.id;
+  s.reviewer = async () => ({ verdict: 'hold', reason: 'Сумнів' });
+  const h = (await s.post('/share', doc(2), ann)).body.id;
+  s.reviewer = async () => { throw new Error('ні'); };
+  const q = (await s.post('/share', doc(3), ann)).body.id;
+
+  const open = await s.get(`/item/${p}`);
+  assert.deepEqual(open.body.payload, doc(1).payload);
+  assert.equal('who' in open.body || 'status' in open.body || 'hash' in open.body, false);
+  assert.equal(open.headers.get('cache-control'), 'no-store');
+  // Застарілий вхід не заважає взяти опублікований зразок
+  assert.equal((await s.get(`/item/${p}`, 'broken')).status, 200);
+  for (const id of [h, q]) {
+    assert.equal((await s.get(`/item/${id}`)).status, 401);
+    assert.equal((await s.get(`/item/${id}`, u3)).status, 404);
+    assert.equal((await s.get(`/item/${id}`, ann)).body.title.startsWith('Зразок'), true);
+    assert.equal((await s.get(`/item/${id}`, boss)).status, 200);
+  }
+  await s.post('/remove', { id: p }, ann);
+  assert.equal((await s.get(`/item/${p}`)).status, 404);
+  assert.equal((await s.get('/item/зле')).status, 404);
+  assert.equal((await s.get('/nothing')).status, 404);
+  await s.post('/take', { id: h });
+  assert.equal(s.row(h).taken, 0, 'неопубліковане не береться');
+});
+
+test('«Корисно»: голос від людини, без власних, у списку й зразку', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const [u3, u4] = [await s.login(3), await s.login(4)];
+  const a = (await s.post('/share', doc(1), ann)).body.id;
+  assert.equal((await s.post('/vote', { id: a, on: true })).status, 401);
+  assert.match((await s.post('/vote', { id: a, on: true }, ann)).body.error, /Свій/);
+  assert.equal((await s.post('/vote', { id: crypto.randomUUID(), on: true }, u3)).status, 404);
+  assert.deepEqual((await s.post('/vote', { id: a, on: true }, u3)).body, { on: true, useful: 1 });
+  assert.deepEqual((await s.post('/vote', { id: a, on: true }, u3)).body, { on: true, useful: 1 }, 'повторний голос не рахується');
+  assert.deepEqual((await s.post('/vote', { id: a, on: true }, u4)).body, { on: true, useful: 2 });
+  assert.equal((await s.get('/list')).body.items[0].useful, 2);
+  assert.deepEqual([(await s.get(`/item/${a}`)).body.useful, (await s.get(`/item/${a}`)).body.voted], [2, false]);
+  assert.equal((await s.get(`/item/${a}`, u3)).body.voted, true);
+  assert.deepEqual((await s.post('/vote', { id: a, on: false }, u3)).body, { on: false, useful: 1 });
+  assert.deepEqual((await s.post('/vote', { id: a, on: false }, u3)).body, { on: false, useful: 1 });
+  assert.equal((await s.get(`/item/${a}`, u3)).body.voted, false);
+});
+
+test('список: без параметрів — як для 1.1.0; сторінки, порядок і фільтри', async (t) => {
+  const s = fakeServer(t);
+  const now = Date.now();
+  const rows = [];
+  for (let n = 0; n < 25; n += 1) {
+    rows.push(s.seed({ title: `Наказ ${n}`, at: now - n * 1000, taken: n % 5, type: n % 3 ? 'free' : 'post', label: n % 3 ? 'НАК' : 'ПОСТ', note: n === 7 ? 'ПРО ЧЕРГУВАННЯ' : '' }));
+  }
+  s.seed({ status: 'hold', title: 'Прихований' });
+  // Однакові at: порядок не губиться між сторінками
+  for (let n = 0; n < 4; n += 1) rows.push(s.seed({ title: `Той самий час ${n}`, at: now - 50000 }));
+
+  const old = await s.get('/list');
+  assert.deepEqual(Object.keys(old.body), ['items']);
+  assert.equal(old.body.items.length, 29);
+  assert.deepEqual(Object.keys(old.body.items[0]), ['id', 'type', 'label', 'title', 'note', 'author', 'taken', 'at', 'useful']);
+  assert.ok(old.body.items.every((x, i, xs) => !i || xs[i - 1].at >= x.at));
+
+  const walk = async (query) => {
+    const got = [];
+    let after = '';
+    for (let i = 0; i < 50; i += 1) {
+      const r = await s.get(`/list?${new URLSearchParams({ ...query, ...(after ? { after } : {}) })}`);
+      assert.equal(r.status, 200, r.body.error);
+      assert.ok(r.body.items.length <= Number(query.limit ?? 50));
+      got.push(...r.body.items);
+      after = r.body.next;
+      if (!after) return got;
+    }
+    throw new Error('сторінки не скінчилися');
+  };
+  const byNew = await walk({ limit: '4' });
+  assert.equal(byNew.length, 29);
+  assert.equal(new Set(byNew.map((x) => x.id)).size, 29, 'без повторів');
+  assert.deepEqual(byNew.map((x) => x.id), [...rows].sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1)).map((x) => x.id));
+  const first = await s.get('/list?limit=4');
+  assert.equal(first.body.items.length, 4);
+  assert.ok(first.body.next);
+  assert.equal((await s.get('/list?sort=new')).body.items.length, 29);
+  assert.equal((await s.get('/list?limit=9999')).body.items.length, 29);
+  assert.equal((await s.get('/list?limit=5&sort=new')).body.next.split('.').length, 2);
+
+  const popular = await walk({ sort: 'popular', limit: '3' });
+  assert.equal(popular.length, 29);
+  assert.ok(popular.every((x, i, xs) => !i || xs[i - 1].taken > x.taken || (xs[i - 1].taken === x.taken && xs[i - 1].at >= x.at)));
+
+  const ann = await s.login(2, 'ann');
+  const u3 = await s.login(3);
+  for (const [x, people] of [[rows[20], [ann, u3]], [rows[10], [ann]]]) for (const k of people) await s.post('/vote', { id: x.id, on: true }, k);
+  const useful = await walk({ sort: 'useful', limit: '2' });
+  assert.deepEqual(useful.slice(0, 3).map((x) => [x.id, x.useful]), [[rows[20].id, 2], [rows[10].id, 1], [rows[0].id, 0]]);
+  assert.equal(useful.length, 29);
+
+  assert.ok((await walk({ type: 'post', limit: '2' })).every((x) => x.type === 'post'));
+  assert.equal((await walk({ type: 'post', limit: '2' })).length, 9);
+  assert.equal((await walk({ type: 'post,free', limit: '7' })).length, 29);
+  assert.equal((await walk({ type: 'інше' })).length, 29, 'невідомий вид ігнорується');
+  assert.equal((await walk({ label: 'ПОСТ' })).length, 9);
+  assert.equal((await walk({ since: String(now - 10500) })).length, 11);
+  // Пошук не зважає на регістр кирилиці й дивиться в опис
+  assert.deepEqual((await walk({ q: 'чергуванн' })).map((x) => x.title), ['Наказ 7']);
+  assert.deepEqual((await walk({ q: 'НАКАЗ 1', limit: '3' })).map((x) => x.title), ['Наказ 1', ...[10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => `Наказ ${n}`)]);
+  assert.deepEqual((await walk({ q: 'той самий', limit: '1' })).length, 4);
+  assert.equal((await walk({ q: 'немає такого' })).length, 0);
+  assert.equal((await s.get('/list?q=x')).body.next, '');
+
+  for (const bad of ['1.2', 'abc', `1.2.${rows[0].id}`, `x.${rows[0].id}`]) assert.equal((await s.get(`/list?after=${encodeURIComponent(bad)}`)).status, 400, bad);
+  assert.equal((await s.get(`/list?sort=popular&after=${encodeURIComponent(`1.${rows[0].id}`)}`)).status, 400);
+});
+
+test('список: пошук переглядає базу частинами й дає курсор далі', async (t) => {
+  const s = fakeServer(t);
+  const now = Date.now();
+  for (let n = 0; n < 2100; n += 1) s.seed({ title: n === 2050 ? 'Рідкісний наказ' : `Звичайний ${n}`, at: now - n });
+  const a = await s.get('/list?q=рідкісний');
+  assert.deepEqual([a.body.items.length, Boolean(a.body.next)], [0, true]);
+  const b = await s.get(`/list?q=рідкісний&after=${a.body.next}`);
+  assert.deepEqual([b.body.items.map((x) => x.title), b.body.next], [['Рідкісний наказ'], '']);
+});
+
+test('обмеження запитів і збої', async (t) => {
+  const limit = fakeLimit(2);
+  const s = fakeServer(t, { env: { LIMIT: limit } });
+  assert.equal((await s.get('/list')).status, 200);
+  assert.equal((await s.get('/list')).status, 200);
+  const r = await s.get('/list');
+  assert.deepEqual([r.status, r.body.error], [429, 'Забагато запитів. Зачекайте хвилину.']);
+  limit.reset();
+  // Внутрішня помилка не показує подробиць
+  s.env.DB.exec('DROP TABLE votes');
+  const e = await s.get('/list');
+  assert.deepEqual([e.status, e.body.error], [500, 'Бібліотека тимчасово не працює. Спробуйте пізніше.']);
+  delete s.env.SESSION_KEY;
+  assert.equal((await s.post('/login', { token: 'token-2-ann' })).status, 500);
+});
+
+test('схема повторюється без помилок', async (t) => {
+  const s = fakeServer(t);
+  const fs = await import('node:fs');
+  s.env.DB.exec(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  assert.doesNotMatch(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'), /ALTER|DROP/i);
+});

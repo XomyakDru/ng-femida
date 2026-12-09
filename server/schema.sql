@@ -10,3 +10,6 @@ CREATE INDEX IF NOT EXISTS items_at ON items (at);
 CREATE INDEX IF NOT EXISTS items_hash ON items (hash);
 CREATE TABLE IF NOT EXISTS reports (item TEXT NOT NULL, who TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (item, who)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS blocked (who TEXT PRIMARY KEY, author TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
+-- «Корисно»: один голос від людини за зразок
+CREATE TABLE IF NOT EXISTS votes (item TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (item, who)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS votes_who ON votes (who);

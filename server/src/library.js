@@ -16,6 +16,10 @@ const SCAN = 2000;
 const MAX_BODY = 60000;
 const MAX_TEXT = 30000;
 const RETRY = 3;
+// Пакет правил: рядок JSON до 200 000 знаків (як приймає застосунок); у тілі запиту він ще й екранований
+const MAX_RULES = 200000;
+const MAX_RULES_BODY = 450000;
+const KEEP_RULES = 20;
 
 class Refusal extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -217,12 +221,64 @@ export async function tidy(env, review) {
   for (const item of rows) if (!(await settle(env, review, item))) break;
 }
 
+// ---------- пакет правил ----------
+// Сервер підпис не ставить (закритого ключа в нього немає) і лише зберігає підписаний власником пакет.
+// Справжність перевіряє застосунок своїм вбудованим ключем; RULES_PUBLIC_KEY тут — лише щоб не прийняти помилковий файл.
+const RULES_ID = /^(\d{4})-(\d{2})-(\d{2})(?:\.(\d{1,3}))?$/;
+const rulesOrder = (id) => { const m = id.match(RULES_ID); return [`${m[1]}${m[2]}${m[3]}`, Number(m[4] ?? 0)]; };
+const newer = (a, b) => { const [x, y] = [rulesOrder(a), rulesOrder(b)]; return x[0] === y[0] ? x[1] > y[1] : x[0] > y[0]; };
+const NO_CONTENT = Symbol('204');
+
+async function rulesNow(env) {
+  const x = await env.DB.prepare('SELECT body, sig, id, at FROM rules ORDER BY at DESC LIMIT 1').first();
+  return x ? { pack: x.body, sig: x.sig, id: x.id, at: x.at } : NO_CONTENT;
+}
+
+async function signedBy(key, text, sig) {
+  try {
+    const pub = await crypto.subtle.importKey('raw', Uint8Array.from(atob(key), (c) => c.charCodeAt(0)), { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify('Ed25519', pub, Uint8Array.from(atob(sig), (c) => c.charCodeAt(0)), enc.encode(text));
+  } catch {
+    return false;
+  }
+}
+
+async function rulesPut(env, { pack, sig }) {
+  must(typeof pack === 'string' && pack.length <= MAX_RULES, 'Пакет правил порожній або завеликий.');
+  must(typeof sig === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(sig), 'Немає підпису пакета.');
+  let p = null;
+  try { p = JSON.parse(pack); } catch { /* пояснення нижче */ }
+  must(isObject(p) && p.v === 1 && typeof p.id === 'string' && RULES_ID.test(p.id), 'Це не пакет правил версії 1 з id на кшталт 2026-12-09.');
+  if (env.RULES_PUBLIC_KEY) must(await signedBy(env.RULES_PUBLIC_KEY, pack, sig), 'Підпис не підходить до ключа RULES_PUBLIC_KEY.');
+  const last = await env.DB.prepare('SELECT id FROM rules ORDER BY at DESC LIMIT 1').first();
+  // Застосунок старіший пакет не бере, тож і тут: повернути зміни — новим пакетом із новим id
+  must(!last || newer(p.id, last.id), `Потрібен id, новіший за ${last?.id}.`, 409);
+  const at = Math.max(Date.now(), (await env.DB.prepare('SELECT MAX(at) AS at FROM rules').first())?.at + 1 || 0);
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO rules (id, body, sig, at) VALUES (?, ?, ?, ?)').bind(p.id, pack, sig, at),
+    env.DB.prepare('DELETE FROM rules WHERE id NOT IN (SELECT id FROM rules ORDER BY at DESC LIMIT ?)').bind(KEEP_RULES),
+  ]);
+  return { id: p.id, at };
+}
+
+/** Власник: вхід через Discord або секрет RULES_TOKEN (для інструмента sign-rules.mjs). */
+async function rulesOwner(env, req) {
+  const m = (req.headers.get('authorization') ?? '').match(/^Bearer (\S{32,200})$/);
+  if (env.RULES_TOKEN && env.RULES_TOKEN.length >= 32 && m && !m[1].includes('.')) {
+    const [a, b] = await Promise.all([sign(env, `rules:${m[1]}`), sign(env, `rules:${env.RULES_TOKEN}`)]);
+    must(a === b, 'Невірний RULES_TOKEN.', 401);
+    return;
+  }
+  must((await session(env, req)).owner, 'Це може лише власник бібліотеки.', 403);
+}
+
 // ---------- запити ----------
 const open = {
   // Без параметрів — як для 1.1.0: усе одразу
   'GET /list': async (env, p) => (LIST_PARAMS.some((k) => Object.hasOwn(p, k)) ? page(env, p) : { items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
   'POST /take': async (env, { id }) => { await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(String(id)).run(); return {}; },
   'POST /login': login,
+  'GET /rules': rulesNow,
 };
 const member = {
   'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
@@ -248,11 +304,11 @@ async function item(env, req, id) {
   return { ...row, voted, payload: JSON.parse(payload) };
 }
 
-async function read(req) {
+async function read(req, max = MAX_BODY) {
   if (req.method !== 'POST') return Object.fromEntries(new URL(req.url).searchParams);
-  must(Number(req.headers.get('content-length') ?? 0) <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
+  must(Number(req.headers.get('content-length') ?? 0) <= max, 'Зразок завеликий. Скоротіть текст.', 413);
   const text = await req.text();
-  must(text.length <= MAX_BODY, 'Зразок завеликий. Скоротіть текст.', 413);
+  must(text.length <= max, 'Зразок завеликий. Скоротіть текст.', 413);
   let body = null;
   try { body = JSON.parse(text); } catch { /* пояснення нижче */ }
   must(isObject(body), 'Невірний запит.');
@@ -263,7 +319,8 @@ async function route(req, env, review) {
   const { pathname } = new URL(req.url);
   const name = `${req.method} ${pathname}`;
   if (env.LIMIT) must((await env.LIMIT.limit({ key: req.headers.get('cf-connecting-ip') ?? '' })).success, 'Забагато запитів. Зачекайте хвилину.', 429);
-  const body = await read(req);
+  const body = await read(req, name === 'POST /rules' ? MAX_RULES_BODY : MAX_BODY);
+  if (name === 'POST /rules') { await rulesOwner(env, req); return rulesPut(env, body); }
   const id = req.method === 'GET' && pathname.match(/^\/item\/([0-9a-f-]{36})$/)?.[1];
   if (id) return item(env, req, id);
   if (Object.hasOwn(open, name)) return open[name](env, body);
@@ -277,7 +334,8 @@ async function route(req, env, review) {
 export async function handle(req, env, review) {
   const reply = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
   try {
-    return reply(await route(req, env, review));
+    const out = await route(req, env, review);
+    return out === NO_CONTENT ? new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } }) : reply(out);
   } catch (e) {
     return e instanceof Refusal ? reply({ error: e.message }, e.status) : reply({ error: 'Бібліотека тимчасово не працює. Спробуйте пізніше.' }, 500);
   }

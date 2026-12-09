@@ -24,6 +24,8 @@ const blank = () => ({
   settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles() },
   // Вхід у бібліотеку зразків, зашифрований
   library: '',
+  // Пакет правил, як його підписав власник (див. engine/rules.js): працює й без інтернету; off — id пакета, від якого відмовилися
+  rules: { pack: '', sig: '', at: 0, off: '' },
   counters: {}, numbering: {}, layouts: {}, assets: {}, ...Object.fromEntries(LISTS.map((k) => [k, []])),
 });
 
@@ -44,6 +46,8 @@ function revive(raw) {
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
   out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
   out.library = typeof raw.library === 'string' ? raw.library : '';
+  const r = isObject(raw.rules) ? raw.rules : {};
+  out.rules = { pack: typeof r.pack === 'string' ? r.pack : '', sig: typeof r.sig === 'string' ? r.sig : '', at: Number.isFinite(r.at) ? r.at : 0, off: typeof r.off === 'string' ? r.off : '' };
   out.layouts = Object.fromEntries(Object.entries(isObject(raw.layouts) ? raw.layouts : {}).map(([k, v]) => [k, cleanLayout(v)]).filter(([, v]) => v));
   const s = raw.settings;
   out.settings = {

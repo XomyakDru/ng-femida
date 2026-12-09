@@ -13,3 +13,6 @@ CREATE TABLE IF NOT EXISTS blocked (who TEXT PRIMARY KEY, author TEXT NOT NULL, 
 -- «Корисно»: один голос від людини за зразок
 CREATE TABLE IF NOT EXISTS votes (item TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (item, who)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS votes_who ON votes (who);
+-- Пакети правил застосунку (назви посад, видів документів, посилання на закони), підписані власником; діє найновіший за at
+CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, body TEXT NOT NULL, sig TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS rules_at ON rules (at);

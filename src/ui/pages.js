@@ -330,7 +330,7 @@
   // Перевірка журналу: лише коли є що сказати
   const numWarn = (rows = []) => (rows.length ? `<div class="numwarn" data-numwarn><b>Перевірте нумерацію в журналі</b><ul>${rows.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>` : '');
   Pages.settings = (root) => {
-    const { settings, version } = UI.state;
+    const { settings, version, rules = {} } = UI.state;
     root.innerHTML = `${head('Налаштування')}<div class="two">
       <form class="card" data-me><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
       <div><form class="card" data-set style="margin-bottom:16px"><h2>Бланк</h2><p>Де оприлюднюються документи. Ця фраза стоїть унизу бланка й у тексті судових рішень.</p>
@@ -340,7 +340,8 @@
       <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
-      <div class="row" style="margin-top:22px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Відкриє форму на GitHub з версією застосунку й текстом останньої помилки. Документи, імена й шляхи до файлів туди не потрапляють.">Повідомити про проблему</button></div>`;
+      <div class="row" style="margin-top:22px" data-rules><span class="small muted grow" title="${esc(rules.notes || 'Назви посад, видів документів і посилання на закони, які оновлює власник застосунку без нового випуску')}">Правила: ${rules.id ? `пакет ${esc(rules.id)} від ${esc(dt(rules.at))}` : 'вбудовані'}</span>${rules.id ? '<button class="btn sm ghost" data-a="builtin" title="Назви й посилання стануть такими, як у цій версії застосунку, доки не вийде новіший пакет">Повернути вбудовані</button>' : ''}</div>
+      <div class="row" style="margin-top:8px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Відкриє форму на GitHub з версією застосунку й текстом останньої помилки. Документи, імена й шляхи до файлів туди не потрапляють.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);
     for (const row of nums) {
@@ -354,6 +355,13 @@
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
     const acts = {
       report: async () => { if ((await UI.call('reportProblem')) !== undefined) UI.toast('Форма відкрилася в браузері. Опишіть, що сталося.'); },
+      builtin: async () => {
+        if (!(await UI.confirm('Повернути вбудовані правила?', 'Назви посад, видів документів і посилання на закони стануть такими, як у цій версії застосунку. Наступний новий пакет знову діятиме сам.', 'Повернути'))) return;
+        if ((await UI.call('rulesBuiltin')) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast('Діють вбудовані правила.');
+      },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
       backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
       restore: async () => {

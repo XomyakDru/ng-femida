@@ -1,7 +1,7 @@
 {
   "name": "ng-femida",
   "productName": "NG Femida",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Феміда NG — автономний застосунок для документів державної влади штату NG",
   "main": "src/main.js",
   "discordClientId": "1579194448020242502",

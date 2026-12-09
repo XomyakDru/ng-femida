@@ -409,6 +409,8 @@ class Docs {
     return this.store.list('docs').filter((d) => d.side === this.side).sort((a, b) => b.publishedAt - a.publishedAt).map((d) => ({
       id: d.id, type: d.type, typeName: BY_KEY[d.type]?.title ?? '', group: d.group, regNo: d.regNo, title: d.title, status: d.status,
       publishedAt: d.publishedAt, signerName: d.signerName, verify: d.verify ?? '', due: d.due ?? null, done: Boolean(d.done),
+      // Для пошуку в журналі: назва, шапка й текст без розмітки «**»
+      text: [d.title, ...(d.heading ?? []), ...(d.body ?? [])].join(' ').replaceAll('**', ''),
     }));
   }
 

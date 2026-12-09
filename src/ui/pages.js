@@ -98,10 +98,10 @@
       return;
     }
     const types = [...new Map(docs.map((d) => [d.type, d.typeName])).entries()];
-    root.innerHTML = `${head('Журнал', `Підписаних документів: ${docs.length}`)}<div class="tools"><input type="search" placeholder="Номер, назва або код перевірки" aria-label="Пошук"><select aria-label="Вид документа">${UI.opts(types, '', 'Усі види')}</select></div><div class="list"></div>`;
+    root.innerHTML = `${head('Журнал', `Підписаних документів: ${docs.length}`)}<div class="tools"><input type="search" placeholder="Номер, назва, текст або ім’я" aria-label="Пошук"><select aria-label="Вид документа">${UI.opts(types, '', 'Усі види')}</select></div><div class="list"></div>`;
     const [q, sel, box] = [$('input', root), $('select', root), $('.list', root)];
     const draw = () => {
-      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && hasText(q.value, d.regNo, d.title, d.verify, d.signerName));
+      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && hasText(q.value, d.regNo, d.title, d.verify, d.signerName, d.text));
       box.innerHTML = rows.slice(0, 300).map((d) => `<button class="entry" data-id="${esc(d.id)}"><span class="no">${esc(d.regNo)}</span><span class="t"><b>${esc(d.title || d.typeName)}</b><small>${esc(dt(d.publishedAt))} · ${esc(d.signerName)}</small></span>${dueChip(d)}${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : ''}</button>`).join('')
         || empty('Нічого не знайдено', 'Змініть пошук або вид документа.');
       for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('doc', { id: b.dataset.id });
@@ -320,7 +320,7 @@
       <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div><button class="btn pri">Зберегти нумерацію</button></form>
-      <p class="small muted" style="margin-top:22px">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</p>`;
+      <div class="row" style="margin-top:22px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Відкриє форму на GitHub з версією застосунку й текстом останньої помилки. Документи, імена й шляхи до файлів туди не потрапляють.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);
     for (const row of nums) {
@@ -333,6 +333,7 @@
     $('[data-me]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveProfile', { side: settings.side, ...UI.read(e.target) })); };
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
     const acts = {
+      report: async () => { if ((await UI.call('reportProblem')) !== undefined) UI.toast('Форма відкрилася в браузері. Опишіть, що сталося.'); },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
       backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
       restore: async () => {

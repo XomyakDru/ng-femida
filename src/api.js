@@ -8,7 +8,7 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, clean, normPassport, PASSPORT_RE, now } = require('./engine/util');
+const { must, clean, normPassport, PASSPORT_RE, now, scrub } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
@@ -39,7 +39,7 @@ const box = {
 };
 const TMP = path.join(os.tmpdir(), 'ng-femida');
 
-function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
+function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', lastError = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
   // Файли для друку й перетягування з минулого запуску
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ще відкриті в іншій програмі */ }
   const targets = new Targets(store, box);
@@ -377,6 +377,15 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       store.replace(raw);
       changed();
       return true;
+    },
+
+    // ---------- звіт про проблему ----------
+    /** Форма на GitHub: версія, система й остання помилка без імен, посилань і шляхів. Тексти документів туди не потрапляють. */
+    async reportProblem() {
+      const q = new URLSearchParams({ template: 'bug.yml', version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}` });
+      const error = scrub(hide(everyone())(lastError()));
+      if (error) q.set('error', error);
+      await shell.openExternal(`https://github.com/XomyakDru/ng-femida/issues/new?${q}`);
     },
   };
   return { actions, scheduler };

@@ -25,6 +25,8 @@ let active = 0;
 let toldTray = false;
 let updater = null;
 let update = '';
+// Остання помилка, яку побачила людина: лише в пам’яті, для «Повідомити про проблему»
+let lastError = '';
 
 // Малює процесор, а не відеокарта: поруч працює гра, і її відеопам’ять лишається їй
 app.disableHardwareAcceleration();
@@ -120,6 +122,7 @@ async function answer(run) {
     const known = e instanceof UserError;
     const text = known ? e.message : ['EACCES', 'EPERM', 'EBUSY', 'EROFS'].includes(e?.code) ? 'Немає доступу до файлу. Закрийте його в інших програмах або оберіть іншу папку.'
       : e?.code === 'ENOSPC' ? 'На диску немає місця.' : `Не вдалося виконати дію: ${e?.message ?? e}`;
+    lastError = text;
     return { ok: false, law: e instanceof LawError, error: text };
   }
 }
@@ -130,7 +133,7 @@ function start() {
   lockDown();
   const store = new Store(path.join(app.getPath('userData'), 'femida.json'));
   const changed = () => jobsChanged(store);
-  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update }));
+  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update, lastError: () => lastError }));
   api.installUpdate = () => {
     if (!update) throw new UserError('Нової версії ще немає.');
     // Одна дія — це саме натискання

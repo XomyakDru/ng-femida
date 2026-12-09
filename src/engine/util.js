@@ -58,4 +58,11 @@ function kyivParse(raw) {
 const PASSPORT_RE = /^\d{1,7}$/;
 const normPassport = (raw) => String(raw ?? '').replace(/\s+/g, '').replace(/^#+/, '');
 
-module.exports = { PASSPORT_RE, normPassport, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };
+// Повідомлення про помилку для звіту: без посилань і шляхів до файлів, не довше 300 знаків
+const scrub = (text) => String(text ?? '')
+  .replace(/(['"«])[^'"«»\n]*[\\/][^'"«»\n]*['"»]/g, '…')
+  .replace(/\b[a-z][\w+.-]*:\/\/\S+|\bwww\.\S+|\bdiscord(?:app)?\.(?:gg|com)\/\S+/gi, '…')
+  .replace(/(?<![\w])[a-z]:[\\/][^'"«»\n]*|\S*\\\S*|(?<=^|[\s(=:])~?\/\S+/gi, '…')
+  .replace(/\s+/g, ' ').trim().slice(0, 300);
+
+module.exports = { PASSPORT_RE, normPassport, scrub, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };

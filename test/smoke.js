@@ -201,6 +201,28 @@ async function run() {
   await call('copyPage', { id: v.id, page: 0 });
   assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
 
+  // Журнал: пошук по тексту документа
+  await js("await UI.go('journal')");
+  await fill('.tools input[type=search]', 'допитав свідків');
+  await until(`document.querySelector('.list [data-id="${v.id}"]')`, 'пошук по тексту');
+  await fill('.tools input[type=search]', 'такого тексту немає');
+  await until("document.querySelector('.list .empty')", 'нічого не знайдено');
+
+  // Повідомити про проблему: форма на GitHub з останньою помилкою
+  const browser = shell.openExternal;
+  let report = '';
+  shell.openExternal = async (url) => { report = url; };
+  assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
+  await js("await UI.go('settings')");
+  await click('[data-a=report]');
+  await until("document.querySelector('#toasts').textContent.includes('Форма відкрилася')", 'форма звіту');
+  const issue = new URL(report);
+  assert.equal(`${issue.origin}${issue.pathname}`, 'https://github.com/XomyakDru/ng-femida/issues/new');
+  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error')], ['bug.yml', app.getVersion(), 'Впишіть номер.']);
+  assert.ok(issue.searchParams.get('os'));
+  await shot('10-settings-report');
+  shell.openExternal = browser;
+
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
   const net = session.fromPartition('send').protocol;
   let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };

@@ -15,6 +15,7 @@ const { createSender, batches } = require('../src/sender');
 const { createLogin } = require('../src/discord');
 const { Scheduler } = require('../src/scheduler');
 const { cleanLayout, templateOf } = require('../src/engine/layout');
+const { scrub } = require('../src/engine/util');
 
 Date.now = () => NOW;
 
@@ -181,6 +182,24 @@ test('фраза про оприлюднення змінюється в тек�
   assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення в офіційному каналі суду \(/);
   store.data.settings.phrase = '';
   assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення \(ст/);
+});
+
+test('журнал: пошук по тексту документа', () => {
+  const { docs } = setup('judge');
+  docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c1', descr: 'а', motive: 'б' }, options: { override: { on: true, head1: 'ДОВІДКА', head2: 'Особлива', title: 'Своя назва', signerTitle: '', body: 'Перший абзац про **Петра Умовного**\n\nДругий абзац' } } });
+  const [row] = docs.list();
+  for (const part of ['Своя назва', 'ДОВІДКА', 'Особлива', 'про Петра Умовного', 'Другий абзац']) assert.ok(row.text.includes(part), part);
+  assert.doesNotMatch(row.text, /\*\*/);
+});
+
+test('звіт про проблему: без посилань і шляхів, до 300 знаків', () => {
+  assert.equal(scrub("Не вдалося виконати дію: ENOENT: no such file, open 'C:\\Users\\Іван Петренко\\Феміда NG\\НАК-001.png'"), 'Не вдалося виконати дію: ENOENT: no such file, open …');
+  assert.equal(scrub('Помилка C:\\Users\\Іван\\a.png'), 'Помилка …');
+  assert.equal(scrub('Не прийняв https://discord.com/api/webhooks/1/abc і www.site.test/x'), 'Не прийняв … і …');
+  assert.equal(scrub('EACCES /home/user/.config/femida.json і \\\\server\\share'), 'EACCES … і …');
+  assert.equal(scrub('Строк за ч. 1/2 ст. 5 минув.'), 'Строк за ч. 1/2 ст. 5 минув.');
+  assert.equal(scrub('я'.repeat(400)).length, 300);
+  assert.equal(scrub(undefined), '');
 });
 
 test('ручна правка тексту', () => {

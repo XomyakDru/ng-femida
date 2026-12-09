@@ -530,3 +530,68 @@ test('вхід через Discord: вибір каналу, чужа відпо�
   await first;
   await assert.rejects(createLogin({ clientId: '', request }).channel(), /вимкнено/);
 });
+
+test('перевірка нумерації: пропуски, повтори, номери понад «Наступний»', () => {
+  const { store, docs } = setup('pros');
+  const sign = (regNo) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options: regNo ? { regNo } : {}, force: true });
+  assert.deepEqual(docs.numberingIssues(), []);
+  sign(); sign(); sign();
+  assert.deepEqual(docs.numberingIssues(), []);
+  const five = sign('ПРП-005');
+  sign('ПРП-007');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 6');
+  // Номер, якого не розібрати, не рахується; повтор — рахується
+  sign('Б/Н');
+  sign('ПРП-7');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 6; номер 7 повторюється');
+  // «Наступний» повернули назад — уже є номери, що зіткнуться
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '005', post: '' }]);
+  assert.deepEqual(docs.numberingIssues()[0].above, [5, 7]);
+  assert.match(docs.numberingIssues()[0].text, /номери 5, 7 уже є, а наступним стоїть 5$/);
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '008', post: '' }]);
+  // Ручна зміна номера закриває пропуск
+  docs.renumber(five.id, 'ПРП-004');
+  docs.renumber(docs.list().find((d) => d.regNo === 'ПРП-7').id, 'ПРП-006', true);
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номер 5');
+  // Свій вигляд номера: старі номери іншого вигляду не заважають, довгий список скорочується
+  docs.saveNumbering([{ label: 'ПРП', pre: '00-', next: '10', post: '/2026' }]);
+  for (const n of [10, 12, 14, 16, 18, 20, 22, 24, 30]) sign(`00-${n}/2026`);
+  const [r] = docs.numberingIssues();
+  assert.equal(r.gaps.length, 8);
+  assert.equal(r.text, 'ПРП: пропущено номери 11, 13, 15, 17, 19 і ще 3');
+  // Інший орган — свій журнал
+  store.data.settings.side = 'gov';
+  Object.assign(store.data.settings.profiles.gov, { name: 'Тест', position: 'kau' });
+  assert.deepEqual(docs.numberingIssues(), []);
+});
+
+test('«Сьогодні»: строки документів і справ', () => {
+  const H = 3600e3;
+  const p = setup('pros');
+  const zap = (hours) => p.docs.sign({ type: 'zap', input: { org: 'НПУ', hours, text: 'а' } });
+  const soon = zap(5);
+  zap(48);
+  const done = zap(2);
+  p.docs.setDone(done.id, true);
+  const late = zap(1);
+  late.due = NOW - H;
+  p.docs.annul(zap(3).id, 'Помилка в тексті');
+  p.store.data.pcases = [
+    { id: 'q1', no: '', title: 'Матеріали НПУ', status: 'review', receivedAt: NOW - 40 * H, docs: [] },
+    { id: 'q2', no: '', title: 'Стара', status: 'review', receivedAt: NOW - 50 * H, docs: [] },
+    { id: 'q3', no: '', title: 'Свіжа', status: 'review', receivedAt: NOW - H, docs: [] },
+    { id: 'q4', no: '', title: 'Передана', status: 'court', receivedAt: NOW - 50 * H, docs: [] },
+  ];
+  assert.deepEqual(p.docs.today().map((r) => [r.kind, r.id, r.late]), [['pcase', 'q2', true], ['doc', late.id, true], ['doc', soon.id, false], ['pcase', 'q1', false]]);
+  assert.equal(p.docs.today()[2].no, soon.regNo);
+
+  const j = setup('judge');
+  Object.assign(j.store.get('cases', 'c1'), { status: 'no_motion', noMotionUntil: NOW - H });
+  Object.assign(j.store.get('cases', 'c3'), { status: 'decided', appealUntil: NOW + 30 * H });
+  j.store.data.cases.push({ id: 'c4', title: 'Минуле засідання', status: 'hearing', hearing: { at: NOW - H }, docs: [] });
+  const rows = j.docs.today();
+  assert.deepEqual(rows.map((r) => [r.id, r.what, r.late]), [['c1', 'строк усунення недоліків', true], ['c2', 'засідання', false]]);
+  assert.equal(rows[1].event, true);
+  // Прокуратура не бачить судових справ, Уряд — жодних
+  assert.ok(p.docs.today().every((r) => r.kind !== 'case'));
+});

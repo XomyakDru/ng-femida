@@ -90,6 +90,26 @@ class Court {
     return c;
   }
 
+  // ---------- строки ----------
+  /** Строки справ: що вже минуло або настає протягом within. Засідання й апеляція — лише майбутні: минулі вже не нагадують. */
+  deadlines(side, within = 24 * H) {
+    const t = now();
+    const soon = (at, late = true) => at && at - t <= within && (late || at >= t);
+    const row = (kind, c, what, at) => ({ kind, id: c.id, no: c.no || '', title: c.title, what, at, late: at < t, event: what === 'засідання' });
+    if (side === 'ogp') {
+      return this.store.list('pcases').filter((c) => ['review', 'opened'].includes(c.status) && soon(c.receivedAt + PTERM))
+        .map((c) => row('pcase', c, 'строк рішення (48 год)', c.receivedAt + PTERM));
+    }
+    if (side !== 'court') return [];
+    const out = [];
+    for (const c of this.store.list('cases')) {
+      if (c.status === 'hearing' && soon(c.hearing?.at, false)) out.push(row('case', c, 'засідання', c.hearing.at));
+      if (c.status === 'no_motion' && soon(c.noMotionUntil)) out.push(row('case', c, 'строк усунення недоліків', c.noMotionUntil));
+      if (c.status === 'decided' && soon(c.appealUntil, false)) out.push(row('case', c, 'строк апеляції', c.appealUntil));
+    }
+    return out;
+  }
+
   // ---------- що змінює підписаний документ ----------
   onSigned(def, doc, me, options) {
     const c = doc.fields.case ? this.store.get('cases', doc.fields.case) : null;

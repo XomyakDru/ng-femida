@@ -66,11 +66,26 @@
     const s = UI.state;
     const groups = [...new Set(s.catalogue.map((t) => t.groupName))];
     root.innerHTML = `${head('Новий документ', 'Оберіть вид: бланк з’явиться одразу й оновлюватиметься, поки ви заповнюєте форму.')}
+      ${todayBlock(s.today)}
       ${s.drafts.length ? `<div class="group"><h2>Чернетки</h2></div><div class="list">${s.drafts.map((d) => `<div class="entry"><div class="t"><b>${esc(d.title)}</b><small>${esc(draftHint(d))}змінено ${esc(dt(d.updatedAt))}</small></div><button class="btn sm" data-draft="${esc(d.id)}">Продовжити</button><button class="btn sm ghost" data-drop="${esc(d.id)}" title="Видалити чернетку" aria-label="Видалити чернетку">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
       ${groups.map((g) => `<div class="group"><h2>${esc(g)}</h2></div><div class="tiles">${s.catalogue.filter((t) => t.groupName === g).map((t) => `<button class="card tile" data-type="${esc(t.key)}"><span class="chip">${esc(t.index)}</span><b>${esc(t.title)}</b><small>${esc(t.law)}</small></button>`).join('')}</div>`).join('')}`;
     for (const b of $$('[data-type]', root)) b.onclick = () => UI.go('edit', { type: b.dataset.type });
     for (const b of $$('[data-draft]', root)) b.onclick = () => { const d = s.drafts.find((x) => x.id === b.dataset.draft); UI.go('edit', { type: d.type, input: d.input, options: d.options, draftId: d.id }); };
     for (const b of $$('[data-drop]', root)) b.onclick = () => drop('drafts', b.dataset.drop, 'Видалити чернетку?', 'Набране в ній зникне.');
+    wireToday(root, s.today);
+  };
+  // «Сьогодні»: строки, що минули або спливають протягом доби. Порожній блок не показується
+  const TODAY_MAX = 8;
+  const todayBlock = (rows = []) => (rows.length ? `<div class="group"><h2>Сьогодні</h2></div><div class="list today">${rows.slice(0, TODAY_MAX).map((r, i) => `<button class="entry" data-today="${i}"><span class="no">${esc(r.no || '—')}</span><span class="t"><b>${esc(r.title)}</b><small>${esc(r.what)}</small></span><span class="chip ${r.late ? 'bad' : 'warn'}">${r.late ? 'строк минув ' : r.event ? '' : 'до '}${esc(dt(r.at))}</span></button>`).join('')}</div>${rows.length > TODAY_MAX ? `<p class="small muted today-more">І ще ${rows.length - TODAY_MAX}: дивіться журнал і справи.</p>` : ''}` : '');
+  const wireToday = (root, rows = []) => {
+    for (const b of $$('[data-today]', root)) {
+      b.onclick = async () => {
+        const r = rows[Number(b.dataset.today)];
+        if (r.kind === 'doc') { UI.go('doc', { id: r.id }); return; }
+        const c = (r.kind === 'pcase' ? UI.state.pcases : UI.state.cases).find((x) => x.id === r.id);
+        if (c && (await (r.kind === 'pcase' ? UI.pcaseModal : UI.caseModal)(c))) { await UI.refresh(); UI.redraw(); }
+      };
+    }
   };
   const draftHint = (d) => {
     const f = d.input ?? {};
@@ -309,6 +324,8 @@
   };
 
   // ───────── налаштування ─────────
+  // Перевірка журналу: лише коли є що сказати
+  const numWarn = (rows = []) => (rows.length ? `<div class="numwarn" data-numwarn><b>Перевірте нумерацію в журналі</b><ul>${rows.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>` : '');
   Pages.settings = (root) => {
     const { settings, version } = UI.state;
     root.innerHTML = `${head('Налаштування')}<div class="two">
@@ -319,7 +336,7 @@
       <section class="card" style="margin-bottom:16px"><h2>Папка для PNG і PDF</h2><p style="overflow-wrap:anywhere">${esc(settings.exportDir)}</p><div class="row"><button class="btn" data-a="dir">Змінити</button><button class="btn ghost" data-a="open">Відкрити</button></div></section>
       <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
-        <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div><button class="btn pri">Зберегти нумерацію</button></form>
+        <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
       <div class="row" style="margin-top:22px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Відкриє форму на GitHub з версією застосунку й текстом останньої помилки. Документи, імена й шляхи до файлів туди не потрапляють.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);

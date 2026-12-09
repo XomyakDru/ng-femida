@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { TYPES, BY_KEY, GROUPS, courtName } = require('./doctypes');
 const { normalize, publicFields } = require('./fields');
 const { POS, MINISTRIES, SIDES, SIGNATURE_ORG, effective, posTitle } = require('./positions');
-const { UserError, now, must, clean } = require('./util');
+const { UserError, now, must, clean, H } = require('./util');
 const { PHRASE } = require('./store');
 const { cleanLayout, templateOf } = require('./layout');
 
@@ -24,6 +24,13 @@ const limit = (v, lo, hi, def) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo
 /** Місце штампа: аркуш і відсотки його ширини та висоти. */
 const stampPlace = (s) => ({ page: Math.round(limit(s?.page, 0, 99, 0)), x: limit(s?.x, -95, 100, 60), y: limit(s?.y, -95, 100, 70), w: limit(s?.w, 2, 95, 20) });
 const cleanNo = (v) => clean(v, 40).replace(/^№\s*/, '');
+/** Відсортовані номери → проміжки [від, до]. */
+const runs = (nums) => nums.reduce((out, n) => { const last = out.at(-1); if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]); return out; }, []);
+/** «6, 9, 12–20 і ще 4»: сусідні номери — проміжком, довгий список — коротко. */
+function spans(list, max = 6) {
+  const text = list.map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a}–${b}`));
+  return text.length > max ? `${text.slice(0, max - 1).join(', ')} і ще ${text.length - max + 1}` : text.join(', ');
+}
 const URL_RE = /(?:https?:\/\/|www\.|discord\.gg\/)[^\s<>()"«»]+/gi;
 
 /** Посилань у текстах документів немає: прибираються разом із порожніми дужками та підписами до них. */
@@ -217,6 +224,37 @@ class Docs {
       this.store.data.numbering[r.key] = r.rule;
     }
     this.store.save();
+  }
+
+  /** Перевірка журналу за кожною серією номерів: пропуски, повтори й номери, не менші за «Наступний». Номери іншого вигляду не рахуються. */
+  numberingIssues() {
+    const series = new Map();
+    for (const d of this.store.list('docs')) {
+      if (d.side !== this.side || !d.label || !d.regNo) continue;
+      const n = this.countOf(d.label, d.regNo);
+      if (n === null) continue;
+      if (!series.has(d.label)) series.set(d.label, []);
+      series.get(d.label).push(n);
+    }
+    const out = [];
+    for (const [label, all] of series) {
+      const nums = all.sort((a, b) => a - b);
+      const have = [...new Set(nums)];
+      const dups = [...new Set(nums.filter((n, i) => n === nums[i - 1]))];
+      // Пропуски — між найменшим і найбільшим номером: свій початок нумерації пропуском не є
+      const holes = have.slice(1).map((n, i) => [have[i] + 1, n - 1]).filter(([a, b]) => a <= b);
+      const gaps = holes.reduce((sum, [a, b]) => sum + b - a + 1, 0);
+      const next = (this.store.data.counters[this.counterKey(label)] ?? 0) + 1;
+      const above = have.filter((n) => n >= next);
+      if (!gaps && !dups.length && !above.length) continue;
+      const many = (k) => (k > 1 ? 'номери' : 'номер');
+      const parts = [];
+      if (gaps) parts.push(`пропущено ${many(gaps)} ${spans(holes)}`);
+      if (dups.length) parts.push(`${many(dups.length)} ${spans(runs(dups))} ${dups.length > 1 ? 'повторюються' : 'повторюється'}`);
+      if (above.length) parts.push(`${many(above.length)} ${spans(runs(above))} уже є, а наступним стоїть ${next}`);
+      out.push({ label, gaps: holes, dups, above, next, text: `${label}: ${parts.join('; ')}` });
+    }
+    return out.sort((a, b) => a.label.localeCompare(b.label, 'uk'));
   }
 
   /** Інший номер уже підписаного документа. Разом із ним змінюються згадки в акті про анулювання. */
@@ -455,6 +493,14 @@ class Docs {
   isManual(doc) {
     if (typeof doc.manual === 'boolean') return doc.manual;
     try { return this.build(this.def(doc.type), doc.fields).body.join('\n') !== doc.body.join('\n'); } catch { return true; }
+  }
+
+  /** Що потребує уваги сьогодні: строки документів (минули або спливають за добу) і строки справ. */
+  today(within = 24 * H) {
+    const t = now();
+    const docs = this.list().filter((d) => d.due && !d.done && d.status === 'published' && d.due - t <= within)
+      .map((d) => ({ kind: 'doc', id: d.id, no: d.regNo, title: d.title || d.typeName, what: 'строк виконання', at: d.due, late: d.due < t }));
+    return [...docs, ...this.court.deadlines(this.side, within)].sort((a, b) => a.at - b.at);
   }
 
   setDone(id, done) { this.get(id).done = Boolean(done); this.store.save(); }

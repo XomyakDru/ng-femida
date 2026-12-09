@@ -2,7 +2,7 @@
 (() => {
   const { esc, $, $$ } = UI;
   const root = $('#app');
-  const NAV = [['create', 'Створити', 'plus'], ['library', 'Бібліотека', 'star'], ['journal', 'Журнал', 'book'], ['cases', 'Справи', 'scale'], ['people', 'Люди', 'people'], ['sign', 'Підпис і печатки', 'pen'], ['publish', 'Публікація', 'send'], ['settings', 'Налаштування', 'gear']];
+  const NAV = [['create', 'Створити', 'plus'], ['library', 'Бібліотека', 'star'], ['journal', 'Журнал', 'book'], ['cases', 'Справи', 'scale'], ['people', 'Люди', 'people'], ['staff', 'Кадри', 'badge'], ['sign', 'Підпис і печатки', 'pen'], ['publish', 'Публікація', 'send'], ['settings', 'Налаштування', 'gear']];
   const PARENT = { edit: 'create', doc: 'journal', sample: 'library', share: 'library' };
   let now = ['create', {}];
 

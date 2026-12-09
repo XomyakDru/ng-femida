@@ -18,14 +18,16 @@ const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
 const { createLibrary } = require('./library');
 const { sendProblem } = require('./problem');
+const { createRules } = require('./rules');
 const { Scheduler } = require('./scheduler');
 const { discordClientId, libraryUrl } = require('../package.json');
 const { toPng, toPdf } = require('./exporter');
 
-const META = {
+// Назви посад може змінити пакет правил, тож список складається щоразу
+const meta = () => ({
   positions: Object.entries(POS).map(([k, p]) => ({ k, title: p.title })), ministries: Object.entries(MINISTRIES).map(([k, m]) => ({ k, nick: m.nick, name: m.name })),
   sides: SIDES, kinds: KINDS, status: STATUS, from: FROM, pstatus: PSTATUS, pterm: PTERM,
-};
+});
 
 const passport = (raw) => {
   const v = normPassport(raw);
@@ -42,7 +44,7 @@ const box = {
 };
 const TMP = path.join(os.tmpdir(), 'ng-femida');
 
-function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', lastError = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
+function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', lastError = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init), rulesKey }) {
   // Файли для друку й перетягування з минулого запуску
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ще відкриті в іншій програмі */ }
   const targets = new Targets(store, box);
@@ -51,6 +53,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const library = createLibrary({
     url: libraryUrl, request, session: { get: () => (store.data.library ? box.open(store.data.library) : ''), set: (v) => { store.data.library = v ? box.lock(v) : ''; store.save(); } },
   });
+  const rules = createRules({ store, url: libraryUrl, request, ...(rulesKey === undefined ? {} : { key: rulesKey }) });
+  rules.load();
   // Канал, щойно обраний на сторінці Discord: адреса чекає тут, поки людина не збереже місце
   let linked = null;
   const court = new Court(store);
@@ -175,7 +179,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: META, version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
+        meta: meta(), rules: rules.info(), version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
         settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
         drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
@@ -204,6 +208,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       settings().profiles[side][kind] = image ? store.asset(image) : null;
       store.save();
     },
+    /** «Повернути вбудовані»: пакет правил не діє, доки не прийде новіший. */
+    rulesBuiltin: () => rules.builtin(),
     saveSettings({ phrase, verify }) {
       Object.assign(settings(), { phrase: clean(phrase, 120), verify: Boolean(verify) });
       store.save();
@@ -456,7 +462,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     async backup() {
       const r = await dialog.showSaveDialog(window(), { title: 'Резервна копія', defaultPath: path.join(exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }] });
       if (r.canceled) return null;
-      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.full(), library: '', jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
+      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
       return { file: r.filePath };
     },
     async restore() {
@@ -464,7 +470,12 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       if (r.canceled) return false;
       let raw = null;
       try { raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { /* пояснення дасть перевірка */ }
+      // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
+      const keep = { ...store.data.rules };
       store.replace(raw);
+      store.data.rules = keep;
+      store.save();
+      rules.load();
       changed();
       return true;
     },
@@ -475,7 +486,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     /** Розробникові в Telegram через сервер бібліотеки; сервер недоступний — форма на GitHub з тим самим. */
     reportProblem: ({ text, contact }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: problemInfo(), text, contact }),
   };
-  return { actions, scheduler };
+  return { actions, scheduler, rules };
 }
 
 module.exports = { createApi };

@@ -6,6 +6,7 @@ const { normalize, publicFields } = require('./fields');
 const { POS, MINISTRIES, SIDES, SIGNATURE_ORG, effective, posTitle } = require('./positions');
 const { UserError, now, must, clean, H } = require('./util');
 const { PHRASE } = require('./store');
+const rules = require('./rules');
 const { cleanLayout, templateOf } = require('./layout');
 
 const GAP = '……';
@@ -95,6 +96,7 @@ class Docs {
 
   def(type) {
     const def = BY_KEY[type];
+    must(!def || type === 'act' || !def.hidden || !rules.current()?.types[type]?.disabled, 'Цей вид документа вимкнено пакетом правил: його більше не видають.');
     must(def && this.canIssue(def), 'Цей документ ваша посада не видає.');
     return def;
   }
@@ -152,7 +154,7 @@ class Docs {
   build(def, fields, sp = null) {
     const a = this.helpers(def, sp);
     const phrase = clean(this.settings.phrase, 120);
-    const text = (s) => noLinks(s).replaceAll(` ${PHRASE}`, phrase ? ` ${phrase}` : '');
+    const text = (s) => noLinks(rules.phrases(s)).replaceAll(` ${PHRASE}`, phrase ? ` ${phrase}` : '');
     return {
       title: clean(text(def.titleOf(fields, a)), 300),
       body: def.body(fields, a).filter((x) => x !== null && x !== undefined).map(text).filter((x) => x.trim() !== ''),

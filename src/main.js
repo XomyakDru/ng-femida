@@ -1,6 +1,6 @@
 // Вікно застосунку. Вікно мережі не має: дозволено лише власний протокол app://femida/ з файлами цього застосунку.
 // Назовні виходять тільки sender.js (документ у канал Discord), discord.js (вхід через Discord),
-// library.js (бібліотека зразків) і updater.js (нова версія).
+// library.js (бібліотека зразків), rules.js (пакет правил) і updater.js (нова версія).
 const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell, Menu, Tray } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -21,6 +21,9 @@ let win = null;
 let tray = null;
 let api = null;
 let scheduler = null;
+let rules = null;
+// Пакет правил: перевірка після запуску й далі раз на кілька годин
+const RULES_EVERY = 6 * 3600e3;
 let active = 0;
 let toldTray = false;
 let updater = null;
@@ -134,7 +137,7 @@ function start() {
   lockDown();
   const store = new Store(path.join(app.getPath('userData'), 'femida.json'));
   const changed = () => jobsChanged(store);
-  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update, lastError: () => lastError }));
+  ({ actions: api, scheduler, rules } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update, lastError: () => lastError }));
   api.installUpdate = () => {
     if (!update) throw new UserError('Нової версії ще немає.');
     // Одна дія — це саме натискання
@@ -171,6 +174,9 @@ function start() {
       },
     });
   }
+  const fresh = async () => { if (await rules.check()) win?.webContents.send('rules'); };
+  setTimeout(fresh, 15000).unref?.();
+  setInterval(fresh, RULES_EVERY).unref?.();
   if (!process.argv.includes('--tray')) createWindow();
   changed();
   quitIfIdle();

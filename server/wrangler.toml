@@ -15,7 +15,8 @@ crons = ["*/20 * * * *"]
 [vars]
 DISCORD_CLIENT_ID = "1579194448020242502"
 
-# Секрети (wrangler secret put): ANTHROPIC_API_KEY, SESSION_KEY, OWNER_ID; для звітів про проблеми — TELEGRAM_BOT_TOKEN і TELEGRAM_CHAT_ID
+# Секрети (wrangler secret put): ANTHROPIC_API_KEY, SESSION_KEY, OWNER_ID; для звітів про проблеми — TELEGRAM_BOT_TOKEN і TELEGRAM_CHAT_ID;
+# для пакета правил — RULES_TOKEN (завантаження з sign-rules.mjs) і, за бажанням, RULES_PUBLIC_KEY (перевірка підпису під час завантаження)
 
 [[d1_databases]]
 binding = "DB"

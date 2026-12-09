@@ -217,6 +217,9 @@ async function run() {
   shell.openExternal = async (url) => { report = url; };
   assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
   await js("await UI.go('settings')");
+  // Ключа пакета правил у збірці ще немає: діють вбудовані, кнопки повернення немає
+  assert.equal(await js("return document.querySelector('[data-rules]').textContent.trim()"), 'Правила: вбудовані');
+  assert.equal(await js("return document.querySelector('[data-a=builtin]')"), null);
   await click('[data-a=report]');
   await until("document.querySelector('.box [data-sends]')", 'вікно звіту');
   const sends = await js("return document.querySelector('.box [data-sends]').textContent");

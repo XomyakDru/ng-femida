@@ -48,6 +48,8 @@
 
   // Заплановане надіслано чи пропущено — список на сторінці оновлюється сам
   window.femida.on('jobs', () => { if (now[0] === 'publish' && !$('.veil')) UI.redraw(); });
+  // Прийшов новий пакет правил: назви й посилання в каталозі та налаштуваннях
+  window.femida.on('rules', () => { if (['create', 'settings'].includes(now[0]) && !$('.veil')) UI.redraw(); });
   window.femida.on('open', (id) => { if (!$('.veil')) UI.go('doc', { id }); });
 
   window.femida.on('update', (version) => {

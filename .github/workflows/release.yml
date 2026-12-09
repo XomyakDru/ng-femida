@@ -19,6 +19,12 @@ jobs:
       - name: Що нового
         run: |
           version="${GITHUB_REF_NAME#v}"
+          # Мітка має збігатися з версією в package.json, інакше установник матиме іншу назву й номер
+          own="$(node -p "require('./package.json').version")"
+          if [ "$version" != "$own" ]; then
+            echo "::error::Мітка $GITHUB_REF_NAME не збігається з версією $own у package.json"
+            exit 1
+          fi
           # Розділ «## версія» з CHANGELOG.md без порожніх рядків на краях
           printf '%s\n' "$(awk -v head="## $version" '{ sub(/\r$/, "") } /^## / { on = ($0 == head); next } on' CHANGELOG.md | sed '/./,$!d')" > "$RUNNER_TEMP/changes.md"
           if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md"; then

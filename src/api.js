@@ -17,6 +17,7 @@ const { toCsv } = require('./engine/csv');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
 const { createLibrary } = require('./library');
+const { sendProblem } = require('./problem');
 const { Scheduler } = require('./scheduler');
 const { discordClientId, libraryUrl } = require('../package.json');
 const { toPng, toPdf } = require('./exporter');
@@ -134,6 +135,9 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const everyone = () => [
     ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
+  const problemInfo = () => ({
+    version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}`, error: scrub(hide(everyone())(lastError())),
+  });
 
   // ---------- кадровий реєстр і таблиці ----------
   const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now() });
@@ -466,13 +470,10 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     },
 
     // ---------- звіт про проблему ----------
-    /** Форма на GitHub: версія, система й остання помилка без імен, посилань і шляхів. Тексти документів туди не потрапляють. */
-    async reportProblem() {
-      const q = new URLSearchParams({ template: 'bug.yml', version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}` });
-      const error = scrub(hide(everyone())(lastError()));
-      if (error) q.set('error', error);
-      await shell.openExternal(`https://github.com/XomyakDru/ng-femida/issues/new?${q}`);
-    },
+    /** Що піде разом із текстом людини: версія, система й остання помилка без імен, посилань і шляхів. Тексти документів не надсилаються. */
+    problemInfo,
+    /** Розробникові в Telegram через сервер бібліотеки; сервер недоступний — форма на GitHub з тим самим. */
+    reportProblem: ({ text, contact }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: problemInfo(), text, contact }),
   };
   return { actions, scheduler };
 }

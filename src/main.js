@@ -115,14 +115,15 @@ function jobsChanged(store) {
 }
 
 // Відповідь інтерфейсу — завжди об’єкт: зрозуміле повідомлення замість технічної помилки
-async function answer(run) {
+// remember: false — помилка цієї дії не стає «останньою» (звіт про проблему не має підмінити ту, про яку звітують)
+async function answer(run, remember = true) {
   try {
     return { ok: true, value: (await run()) ?? null };
   } catch (e) {
     const known = e instanceof UserError;
     const text = known ? e.message : ['EACCES', 'EPERM', 'EBUSY', 'EROFS'].includes(e?.code) ? 'Немає доступу до файлу. Закрийте його в інших програмах або оберіть іншу папку.'
       : e?.code === 'ENOSPC' ? 'На диску немає місця.' : `Не вдалося виконати дію: ${e?.message ?? e}`;
-    lastError = text;
+    if (remember) lastError = text;
     return { ok: false, law: e instanceof LawError, error: text };
   }
 }
@@ -148,7 +149,7 @@ function start() {
       return await answer(() => {
         if (!Object.hasOwn(api, name) || name === 'dragItem') throw new UserError('Невідома дія.');
         return api[name](arg ?? {});
-      });
+      }, name !== 'reportProblem');
     } finally {
       active -= counts;
       quitIfIdle();

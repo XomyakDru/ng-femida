@@ -15,7 +15,7 @@ const { createSender, batches } = require('../src/sender');
 const { createLogin } = require('../src/discord');
 const { Scheduler } = require('../src/scheduler');
 const { cleanLayout, templateOf } = require('../src/engine/layout');
-const { scrub } = require('../src/engine/util');
+const { scrub, scrubText } = require('../src/engine/util');
 
 Date.now = () => NOW;
 
@@ -200,6 +200,17 @@ test('звіт про проблему: без посилань і шляхів,
   assert.equal(scrub('Строк за ч. 1/2 ст. 5 минув.'), 'Строк за ч. 1/2 ст. 5 минув.');
   assert.equal(scrub('я'.repeat(400)).length, 300);
   assert.equal(scrub(undefined), '');
+});
+
+test('звіт про проблему: текст людини — рядки лишаються, посилань, шляхів і ключів немає, до 2000 знаків', () => {
+  assert.equal(scrubText('Не надсилає в канал.\r\n\r\n\r\n\r\nВебхук https://discord.com/api/webhooks/123/abc-DEF_ghi\nабо discord.com/api/webhooks/1/x'), 'Не надсилає в канал.\n\nВебхук …\nабо …');
+  // Шлях Windows може мати пробіли, тож прибирається до кінця рядка
+  assert.equal(scrubText('Шлях C:\\Users\\Іван Петренко\\a.png\nі /home/ivan/femida.json'), 'Шлях …\nі …');
+  assert.equal(scrubText(`ключ ${'A'.repeat(50)} і webhooks/9/${'b'.repeat(20)}`), 'ключ … і …');
+  assert.equal(scrubText(`токен ${'a'.repeat(26)}.${'b'.repeat(6)}.${'c'.repeat(27)} кінець`), 'токен … кінець');
+  assert.equal(scrubText('Строк за ч. 1/2 ст. 5 минув.   Далі'), 'Строк за ч. 1/2 ст. 5 минув. Далі');
+  assert.equal(scrubText('я'.repeat(2500)).length, 2000);
+  assert.equal(scrubText(null), '');
 });
 
 test('ручна правка тексту', () => {

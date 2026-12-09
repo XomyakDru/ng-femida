@@ -368,3 +368,76 @@ test('схема повторюється без помилок', async (t) => {
   s.env.DB.exec(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   assert.doesNotMatch(fs.readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'), /ALTER|DROP/i);
 });
+
+test('звіт про проблему: у Telegram звичайним текстом, без входу й без збереження', async (t) => {
+  const s = fakeServer(t);
+  const report = { version: '1.2.0', os: 'Windows 10.0.26100 x64', error: 'Впишіть номер.', text: 'Не зберігається номер.\n\n\n\n<b>Друге</b> *рядок*', contact: 'tg: @ann' };
+  const r = await s.post('/problem', report);
+  assert.deepEqual([r.status, r.body], [200, {}]);
+  assert.deepEqual(s.telegram.urls, ['http://telegram.test/bot123:секрет/sendMessage']);
+  const [m] = s.telegram.sent;
+  assert.equal(m.chat_id, '42');
+  assert.equal(m.parse_mode, undefined, 'без розмітки');
+  assert.equal(m.text, 'Феміда NG 1.2.0 · Windows 10.0.26100 x64\nПомилка: Впишіть номер.\n\nНе зберігається номер.\n\n<b>Друге</b> *рядок*\n\nЗв’язок: tg: @ann');
+  // Текст звіту ніде не зберігається: у базі лише лічильник за добу
+  const tables = s.env.DB.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((x) => x.name);
+  for (const name of tables) assert.doesNotMatch(JSON.stringify(s.env.DB.db.prepare(`SELECT * FROM ${name}`).all()), /зберігається номер|ann/, name);
+  assert.deepEqual(s.env.DB.db.prepare('SELECT n FROM problems').all().map((x) => x.n), [1]);
+
+  // Із входом — ім’я в Discord; межі полів і керівні символи
+  const ann = await s.login(2, 'ann');
+  const long = await s.call('POST', '/problem', { body: { text: `а${'б'.repeat(3000)}`, error: 'е'.repeat(400), contact: 'к'.repeat(150), version: '1'.repeat(40), os: 'Windows\u0000‮' }, key: ann });
+  assert.equal(long.status, 200);
+  const last = s.telegram.sent.at(-1).text.split('\n');
+  assert.equal(last[0], `Феміда NG ${'1'.repeat(20)} · Windows`);
+  assert.equal(last[1], `Помилка: ${'е'.repeat(300)}`);
+  assert.equal(last[3].length, 2000);
+  assert.equal(last.at(-2), `Зв’язок: ${'к'.repeat(100)}`);
+  assert.equal(last.at(-1), 'Discord: ann');
+  // Зіпсована сесія не заважає: звіт іде без імені
+  assert.equal((await s.call('POST', '/problem', { body: { text: 'Щось зламалося' }, key: 'bad' })).status, 200);
+  assert.equal(s.telegram.sent.at(-1).text.split('\n').at(-1), 'Зв’язок: не вказано');
+  assert.match(s.telegram.sent.at(-1).text, /^Феміда NG \? · \?\nПомилка: немає\n/);
+});
+
+test('звіт про проблему: перевірка, межа за добу, збій Telegram, немає секретів', async (t) => {
+  const s = fakeServer(t);
+  for (const body of [{}, { text: '  а б  ' }, { text: 12 }]) {
+    const r = await s.post('/problem', body);
+    assert.deepEqual([r.status, r.body.error], [400, 'Опишіть, що сталося: від 5 знаків.'], JSON.stringify(body));
+  }
+  assert.equal((await s.call('POST', '/problem', { raw: '[1]' })).status, 400);
+  assert.equal(s.telegram.urls.length, 0);
+
+  // Telegram не прийняв: зрозуміла відповідь без подробиць
+  s.telegram.down = true;
+  const down = await s.post('/problem', { text: 'Не відкривається бібліотека' });
+  assert.equal(down.status, 502);
+  assert.match(down.body.error, /Не вдалося передати/);
+  assert.doesNotMatch(down.body.error, /chat|секрет/);
+  s.telegram.down = false;
+
+  // Усім разом не більше 100 за добу; наступної доби знову можна
+  s.env.DB.db.prepare('UPDATE problems SET n = 99').run();
+  assert.equal((await s.post('/problem', { text: 'Сотий звіт за добу' })).status, 200);
+  const full = await s.post('/problem', { text: 'Сто перший звіт' });
+  assert.equal(full.status, 429);
+  assert.match(full.body.error, /забагато/);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 24 * 3600e3);
+  assert.equal((await s.post('/problem', { text: 'Наступного дня' })).status, 200);
+  t.mock.method(Date, 'now', () => now + 9 * 24 * 3600e3);
+  await s.tidy();
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM problems').get().n, 0, 'старі лічильники прибрано');
+
+  // Секретів немає: 503, щоб застосунок відкрив форму на GitHub
+  delete s.env.TELEGRAM_CHAT_ID;
+  const off = await s.post('/problem', { text: 'Не працює надсилання' });
+  assert.equal(off.status, 503);
+  assert.match(off.body.error, /GitHub/);
+  s.env.TELEGRAM_CHAT_ID = '42';
+  delete s.env.TELEGRAM_BOT_TOKEN;
+  assert.equal((await s.post('/problem', { text: 'Не працює надсилання' })).status, 503);
+  // Скарга на зразок, як і раніше, вимагає входу
+  assert.equal((await s.post('/report', { id: 'x', reason: 'Погано складено' })).status, 401);
+});

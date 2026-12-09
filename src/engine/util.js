@@ -58,11 +58,18 @@ function kyivParse(raw) {
 const PASSPORT_RE = /^\d{1,7}$/;
 const normPassport = (raw) => String(raw ?? '').replace(/\s+/g, '').replace(/^#+/, '');
 
-// Повідомлення про помилку для звіту: без посилань і шляхів до файлів, не довше 300 знаків
-const scrub = (text) => String(text ?? '')
+// Без посилань і шляхів до файлів
+const unlink = (text) => String(text ?? '')
   .replace(/(['"«])[^'"«»\n]*[\\/][^'"«»\n]*['"»]/g, '…')
   .replace(/\b[a-z][\w+.-]*:\/\/\S+|\bwww\.\S+|\bdiscord(?:app)?\.(?:gg|com)\/\S+/gi, '…')
-  .replace(/(?<![\w])[a-z]:[\\/][^'"«»\n]*|\S*\\\S*|(?<=^|[\s(=:])~?\/\S+/gi, '…')
-  .replace(/\s+/g, ' ').trim().slice(0, 300);
+  .replace(/(?<![\w])[a-z]:[\\/][^'"«»\n]*|\S*\\\S*|(?<=^|[\s(=:])~?\/\S+/gim, '…');
+// Повідомлення про помилку для звіту: без посилань і шляхів до файлів, не довше 300 знаків
+const scrub = (text) => unlink(text).replace(/\s+/g, ' ').trim().slice(0, 300);
+// Текст людини для звіту: рядки лишаються, зникають посилання, шляхи, адреси вебхуків і схоже на ключі; не довше 2000 знаків
+const scrubText = (text) => unlink(String(text ?? '').replace(/\r\n?/g, '\n'))
+  .replace(/\b(?:api\/)?webhooks\/\d+\/[\w-]+/gi, '…')
+  .replace(/[\w-]{40,}|\b[\w-]{24,}\.[\w-]{6,}\.[\w-]{20,}\b/g, '…')
+  .replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n')
+  .trim().slice(0, 2000);
 
-module.exports = { PASSPORT_RE, normPassport, scrub, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };
+module.exports = { PASSPORT_RE, normPassport, scrub, scrubText, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };

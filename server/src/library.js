@@ -16,6 +16,10 @@ const SCAN = 2000;
 const MAX_BODY = 60000;
 const MAX_TEXT = 30000;
 const RETRY = 3;
+// Звіти про проблеми: усім разом за добу й найбільші розміри полів
+const PROBLEMS = 100;
+const PROBLEM = { text: 2000, error: 300, contact: 100 };
+const TELEGRAM_OFF = 'Звіти через сервер зараз не приймаються. Скористайтеся формою на GitHub.';
 
 class Refusal extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -129,6 +133,41 @@ async function vote(env, me, { id, on }) {
   return { on: on !== false, useful: n };
 }
 
+// ---------- звіт про проблему ----------
+// Текст із рядками: кожен рядок очищено, порожніх підряд не більше одного
+const lines = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => clean(x, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max).toWellFormed();
+const today = () => new Date(Date.now()).toISOString().slice(0, 10);
+
+/** Звіт іде розробникові в Telegram і ніде не зберігається. Вхід не потрібен; з ним додається ім’я в Discord. */
+async function problem(env, body, req) {
+  must(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID, TELEGRAM_OFF, 503);
+  const text = lines(body.text, PROBLEM.text);
+  must(text.replace(/\s/g, '').length >= 5, 'Опишіть, що сталося: від 5 знаків.');
+  const version = clean(body.version, 20);
+  const os = clean(body.os, 80);
+  const error = clean(body.error, PROBLEM.error);
+  const contact = clean(body.contact, PROBLEM.contact);
+  const me = await session(env, req).catch(() => null);
+  // Лічильник за добу: лише кількість, без тексту й адрес
+  const counted = await changed(env.DB.prepare('INSERT INTO problems (day, n) VALUES (?1, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1 WHERE n < ?2').bind(today(), PROBLEMS));
+  must(counted, 'Сьогодні звітів уже забагато. Спробуйте завтра або скористайтеся формою на GitHub.', 429);
+  // Звичайний текст без parse_mode: розмітка з тексту людини не спрацює
+  const message = [
+    `Феміда NG ${version || '?'} · ${os || '?'}`,
+    `Помилка: ${error || 'немає'}`,
+    '',
+    text,
+    '',
+    `Зв’язок: ${contact || 'не вказано'}`,
+    ...(me ? [`Discord: ${me.author}`] : []),
+  ].join('\n');
+  const r = await fetch(`${env.TELEGRAM_API || 'https://api.telegram.org'}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: message, link_preview_options: { is_disabled: true } }),
+  }).catch(() => null);
+  must(r?.ok, 'Не вдалося передати повідомлення розробникові. Спробуйте ще раз за кілька хвилин.', 502);
+  return {};
+}
+
 // ---------- список ----------
 // Порядок і ключ курсора: після якого рядка продовжувати
 const ORDER = { new: ['at', 'id'], popular: ['taken', 'at', 'id'], useful: ['useful', 'at', 'id'] };
@@ -213,6 +252,7 @@ async function decide(env, { id, action, who }) {
 export async function tidy(env, review) {
   const t = Date.now();
   await env.DB.prepare("DELETE FROM items WHERE at < ? AND status IN ('gone', 'rejected')").bind(t - 7 * DAY).run();
+  await env.DB.prepare('DELETE FROM problems WHERE day < ?').bind(new Date(t - 7 * DAY).toISOString().slice(0, 10)).run();
   const rows = await all(env.DB.prepare("SELECT * FROM items WHERE status = 'queue' AND tried < ? ORDER BY tried LIMIT ?").bind(t - 120000, RETRY));
   for (const item of rows) if (!(await settle(env, review, item))) break;
 }
@@ -223,6 +263,8 @@ const open = {
   'GET /list': async (env, p) => (LIST_PARAMS.some((k) => Object.hasOwn(p, k)) ? page(env, p) : { items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
   'POST /take': async (env, { id }) => { await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(String(id)).run(); return {}; },
   'POST /login': login,
+  // «/report» — скарга на зразок, тож звіт про проблему має власну адресу
+  'POST /problem': problem,
 };
 const member = {
   'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
@@ -266,7 +308,7 @@ async function route(req, env, review) {
   const body = await read(req);
   const id = req.method === 'GET' && pathname.match(/^\/item\/([0-9a-f-]{36})$/)?.[1];
   if (id) return item(env, req, id);
-  if (Object.hasOwn(open, name)) return open[name](env, body);
+  if (Object.hasOwn(open, name)) return open[name](env, body, req);
   must(Object.hasOwn(member, name) || Object.hasOwn(owner, name), 'Немає такої сторінки.', 404);
   const me = await session(env, req);
   if (Object.hasOwn(owner, name)) { must(me.owner, 'Це може лише власник бібліотеки.', 403); return owner[name](env, me, body); }

@@ -1,4 +1,4 @@
-// Обставини для перевірок сервера без wrangler: D1 у пам’яті (node:sqlite), вигадані Discord, Claude й обмеження запитів.
+// Обставини для перевірок сервера без wrangler: D1 у пам’яті (node:sqlite), вигадані Discord, Telegram, Claude й обмеження запитів.
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { handle, tidy } from '../src/library.js';
@@ -34,15 +34,29 @@ export function fakeLimit(n) {
   return { limit: async ({ key }) => { seen.set(key, (seen.get(key) ?? 0) + 1); return { success: seen.get(key) <= n }; }, reset: () => seen.clear() };
 }
 
+/** Вигаданий Telegram: повідомлення збираються в sent; down — відповідає помилкою. */
+export function fakeTelegram() {
+  const tg = { api: 'http://telegram.test', sent: [], urls: [], down: false };
+  tg.answer = async (url, init) => {
+    tg.urls.push(String(url));
+    if (tg.down) return Response.json({ ok: false, description: 'Bad Request: chat not found' }, { status: 400 });
+    tg.sent.push(JSON.parse(init.body));
+    return Response.json({ ok: true, result: { message_id: tg.sent.length } });
+  };
+  return tg;
+}
+
 /**
  * Сервер у пам’яті. review(зразок) → { verdict, reason } або виняток (кредити скінчилися).
  * Ключ доступу Discord «token-<id>-<ім’я>» означає людину з цим id; id 666 — ключ іншого застосунку; «token-down» — Discord не відповідає.
  */
 export function fakeServer(t, { review = async () => ({ verdict: 'publish', reason: '' }), env: extra = {} } = {}) {
-  const env = { DB: d1(), SESSION_KEY: 'test', OWNER_ID: '1', DISCORD_CLIENT_ID: '9', DISCORD_API: 'http://discord.test', ...extra };
+  const telegram = fakeTelegram();
+  const env = { DB: d1(), SESSION_KEY: 'test', OWNER_ID: '1', DISCORD_CLIENT_ID: '9', DISCORD_API: 'http://discord.test', TELEGRAM_API: telegram.api, TELEGRAM_BOT_TOKEN: '123:секрет', TELEGRAM_CHAT_ID: '42', ...extra };
   const real = globalThis.fetch;
   const discord = [];
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith(telegram.api)) return telegram.answer(url, init);
     if (!String(url).startsWith(env.DISCORD_API)) return real(url, init);
     discord.push(String(url));
     const auth = init.headers.Authorization;
@@ -51,7 +65,7 @@ export function fakeServer(t, { review = async () => ({ verdict: 'publish', reas
     return m ? Response.json({ application: { id: m[1] === '666' ? 'чужий' : '9' }, user: { id: m[1], username: m[2] } }) : new Response('{}', { status: 401 });
   };
   t.after(() => { globalThis.fetch = real; });
-  const server = { env, discord, review: (x) => server.reviewer(x), reviewer: review };
+  const server = { env, discord, telegram, review: (x) => server.reviewer(x), reviewer: review };
 
   /** Запит: { status, body }. key — сесія, як її видав /login. */
   server.call = async (method, path, { body, key, headers = {}, raw } = {}) => {

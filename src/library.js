@@ -6,7 +6,8 @@ const OFFLINE = 'Бібліотека зараз недоступна. Пере�
 /** session: { get, set } — де зберігається вхід. */
 function createLibrary({ url, request, session }) {
   async function ask(path, body, wait = 20000) {
-    must(url, 'У цій збірці бібліотеки немає.');
+    // 503 — сервера немає чи він недоступний: звіт про проблему тоді йде формою на GitHub
+    must(url, 'У цій збірці бібліотеки немає.', 503);
     const key = session.get();
     let r;
     let data;
@@ -17,10 +18,10 @@ function createLibrary({ url, request, session }) {
       });
       data = await r.json();
     } catch {
-      return fail(OFFLINE);
+      return fail(OFFLINE, 503);
     }
     if (r.status === 401 && key) session.set('');
-    if (!r.ok) throw new UserError(typeof data?.error === 'string' ? data.error : OFFLINE);
+    if (!r.ok) throw new UserError(typeof data?.error === 'string' ? data.error : OFFLINE, r.status);
     return data;
   }
 
@@ -41,6 +42,8 @@ function createLibrary({ url, request, session }) {
     remove: (id) => ask('/remove', { id }),
     desk: () => ask('/desk'),
     decide: (x) => ask('/decide', x),
+    /** Звіт про проблему розробникові (у Telegram через сервер): { version, os, error, text, contact }. */
+    problem: (x) => ask('/problem', x),
   };
 }
 

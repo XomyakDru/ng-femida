@@ -211,19 +211,28 @@ async function run() {
   await fill('.tools input[type=search]', 'такого тексту немає');
   await until("document.querySelector('.list .empty')", 'нічого не знайдено');
 
-  // Повідомити про проблему: форма на GitHub з останньою помилкою
+  // Повідомити про проблему: вікно показує, що буде надіслано; сервер бібліотеки недоступний — форма на GitHub з текстом
   const browser = shell.openExternal;
   let report = '';
   shell.openExternal = async (url) => { report = url; };
   assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
   await js("await UI.go('settings')");
   await click('[data-a=report]');
-  await until("document.querySelector('#toasts').textContent.includes('Форма відкрилася')", 'форма звіту');
+  await until("document.querySelector('.box [data-sends]')", 'вікно звіту');
+  const sends = await js("return document.querySelector('.box [data-sends]').textContent");
+  assert.ok(sends.includes(`Феміда NG ${app.getVersion()}`) && sends.includes('Впишіть номер.'), sends);
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('від 5 знаків')", 'порожній звіт не надсилається');
+  await fill('.box [name=text]', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.');
+  await fill('.box [name=contact]', 'Telegram @yurii');
+  await shot('10-settings-report');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('відкрилася форма на GitHub')", 'форма звіту');
+  assert.equal(await js("return document.querySelector('.box')"), null, 'вікно звіту закрито');
   const issue = new URL(report);
   assert.equal(`${issue.origin}${issue.pathname}`, 'https://github.com/XomyakDru/ng-femida/issues/new');
-  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error')], ['bug.yml', app.getVersion(), 'Впишіть номер.']);
+  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error'), issue.searchParams.get('steps')], ['bug.yml', app.getVersion(), 'Впишіть номер.', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.']);
   assert.ok(issue.searchParams.get('os'));
-  await shot('10-settings-report');
   shell.openExternal = browser;
 
   // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
@@ -286,6 +295,15 @@ async function run() {
   const cloud = await fakeCloud(async () => answer);
   net.handle('http', (req) => cloud.handle(req));
   net.handle('https', async () => Response.json({ access_token: 'token-1-yurii' }));
+  // Звіт про проблему з сервером: розробникові в Telegram, лише те, що показано у вікні
+  await js("await UI.go('settings')");
+  await click('[data-a=report]');
+  await fill('.box [name=text]', 'Звіт через сервер бібліотеки');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('Дякуємо! Повідомлення надіслано.')", 'звіт надіслано');
+  assert.equal(cloud.telegram.sent.length, 1);
+  assert.match(cloud.telegram.sent[0].text, /^Феміда NG \d[\w.-]* · .+\nПомилка: .+\n\nЗвіт через сервер бібліотеки\n\nЗв’язок: не вказано$/);
+  assert.equal(cloud.telegram.sent[0].parse_mode, undefined);
   const realOpen = shell.openExternal;
   shell.openExternal = async (url) => { const q = new URL(url).searchParams; assert.equal(q.get('scope'), 'identify'); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };
   await js("await UI.go('library')");

@@ -13,3 +13,5 @@ CREATE TABLE IF NOT EXISTS blocked (who TEXT PRIMARY KEY, author TEXT NOT NULL, 
 -- «Корисно»: один голос від людини за зразок
 CREATE TABLE IF NOT EXISTS votes (item TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (item, who)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS votes_who ON votes (who);
+-- Звіти про проблеми: лише скільки надіслано за добу (UTC), без тексту
+CREATE TABLE IF NOT EXISTS problems (day TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;

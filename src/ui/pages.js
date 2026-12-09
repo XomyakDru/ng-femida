@@ -340,7 +340,7 @@
       <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
-      <div class="row" style="margin-top:22px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Відкриє форму на GitHub з версією застосунку й текстом останньої помилки. Документи, імена й шляхи до файлів туди не потрапляють.">Повідомити про проблему</button></div>`;
+      <div class="row" style="margin-top:22px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Опишіть, що сталося, — повідомлення отримає розробник. Документи, імена й шляхи до файлів не надсилаються.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);
     for (const row of nums) {
@@ -353,7 +353,25 @@
     $('[data-me]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveProfile', { side: settings.side, ...UI.read(e.target) })); };
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
     const acts = {
-      report: async () => { if ((await UI.call('reportProblem')) !== undefined) UI.toast('Форма відкрилася в браузері. Опишіть, що сталося.'); },
+      report: async () => {
+        const info = await UI.call('problemInfo');
+        if (!info) return;
+        let r;
+        const sent = await UI.modal({
+          title: 'Повідомити про проблему', ok: 'Надіслати', html: `<label class="f"><span class="l">Що сталося? <span class="req">*</span></span><textarea name="text" rows="6" maxlength="2000" placeholder="Що ви робили і що пішло не так"></textarea></label>
+            <label class="f"><span class="l">Як з вами зв’язатися (Discord чи Telegram)</span><input name="contact" maxlength="100" placeholder="Необов’язково"></label>
+            <div class="small muted" data-sends><b>Разом із вашим текстом буде надіслано лише це:</b><ul class="sends"><li>версія: Феміда NG ${esc(info.version)}</li><li>система: ${esc(info.os)}</li><li>остання помилка: ${info.error ? `<span class="raw">${esc(info.error)}</span>` : 'немає'}</li></ul>
+            Повідомлення отримає розробник у Telegram через сервер бібліотеки. Документи, імена, посилання й шляхи до файлів не надсилаються.</div>`,
+          onOk: async (b) => {
+            const text = $('[name=text]', b);
+            if (text.value.replace(/\s/g, '').length < 5) { UI.toast('Опишіть, що сталося: від 5 знаків.', { bad: true }); text.focus(); return false; }
+            r = await UI.call('reportProblem', { text: text.value, contact: $('[name=contact]', b).value });
+            return r !== undefined;
+          },
+        });
+        if (!sent) return;
+        UI.toast(r.sent ? 'Дякуємо! Повідомлення надіслано.' : 'Сервер звітів зараз недоступний, тож відкрилася форма на GitHub з вашим текстом. Надішліть її там.');
+      },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
       backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
       restore: async () => {

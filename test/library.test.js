@@ -9,6 +9,7 @@ const { SIDES } = require('../src/engine/positions');
 const { sample, hide, citizens } = require('../src/engine/sample');
 const { describe, docsAs, offer, FORMS } = require('../src/engine/shelf');
 const { createLibrary } = require('../src/library');
+const { sendProblem, issueForm } = require('../src/problem');
 
 function setup(position) {
   const store = new Store();
@@ -195,4 +196,51 @@ test('застосунок і сервер: сторінки списку й «�
   assert.deepEqual([top.items[0].id, top.items[0].useful], [ids[1], 1]);
   assert.deepEqual(await bob.vote(ids[1], false), { on: false, useful: 0 });
   assert.equal((await ann.mine()).items.find((x) => x.id === ids[1]).useful, 0);
+});
+
+test('звіт про проблему з застосунку: у Telegram через сервер, без сервера — форма на GitHub', async (t) => {
+  const cloud = await fakeCloud(async () => ({ verdict: 'publish', reason: '' }));
+  t.after(cloud.stop);
+  let key = '';
+  const request = (url, init) => cloud.handle(new Request(url, { method: init.method, headers: init.headers, body: init.body }));
+  const lib = createLibrary({ url: 'http://library.test', request, session: { get: () => key, set: (v) => { key = v; } } });
+  const info = { version: '1.2.0', os: 'Windows 10.0.26100 x64', error: 'Впишіть номер.' };
+  const opened = [];
+  const open = async (url) => { opened.push(url); };
+
+  await assert.rejects(sendProblem({ library: lib, open, info, text: ' а  б ' }), /від 5 знаків/);
+  assert.equal(cloud.telegram.sent.length, 0);
+
+  assert.deepEqual(await sendProblem({ library: lib, open, info, text: 'Не надсилає в канал https://discord.com/api/webhooks/1/abc\nВчора працювало', contact: '  @ann  ' }), { sent: true });
+  assert.equal(cloud.telegram.sent[0].text, 'Феміда NG 1.2.0 · Windows 10.0.26100 x64\nПомилка: Впишіть номер.\n\nНе надсилає в канал …\nВчора працювало\n\nЗв’язок: @ann');
+  assert.deepEqual(opened, []);
+  // Після входу в бібліотеку — ще й ім’я в Discord
+  await lib.login('token-2-ann');
+  await sendProblem({ library: lib, open, info: { ...info, error: '' }, text: 'Друге повідомлення' });
+  assert.match(cloud.telegram.sent[1].text, /Помилка: немає\n[\s\S]*\nDiscord: ann$/);
+
+  // Telegram не прийняв: помилка видна, форма не відкривається
+  cloud.telegram.down = true;
+  await assert.rejects(sendProblem({ library: lib, open, info, text: 'Третє повідомлення' }), /Не вдалося передати/);
+  assert.deepEqual(opened, []);
+  cloud.telegram.down = false;
+
+  // Сервер без ключа бота — форма на GitHub з тим самим
+  delete cloud.env.TELEGRAM_BOT_TOKEN;
+  assert.deepEqual(await sendProblem({ library: lib, open, info, text: 'Не працює звіт' }), { form: true });
+  const form = new URL(opened.pop());
+  assert.equal(`${form.origin}${form.pathname}`, 'https://github.com/XomyakDru/ng-femida/issues/new');
+  assert.deepEqual(Object.fromEntries(form.searchParams), { template: 'bug.yml', version: '1.2.0', os: 'Windows 10.0.26100 x64', error: 'Впишіть номер.', steps: 'Не працює звіт' });
+
+  // Немає зв’язку чи сервера в збірці — теж форма
+  const offline = createLibrary({ url: 'http://library.test', request: async () => { throw new TypeError('fetch failed'); }, session: { get: () => '', set: () => {} } });
+  assert.deepEqual(await sendProblem({ library: offline, open, info: { ...info, error: '' }, text: 'Без інтернету' }), { form: true });
+  assert.equal(new URL(opened.pop()).searchParams.has('error'), false);
+  // Сервер ще старий, без /problem
+  const old = createLibrary({ url: 'http://library.test', request: async () => Response.json({ error: 'Немає такої сторінки.' }, { status: 404 }), session: { get: () => '', set: () => {} } });
+  assert.deepEqual(await sendProblem({ library: old, open, info, text: 'Старий сервер' }), { form: true });
+  opened.pop();
+  const none = createLibrary({ url: '', request, session: { get: () => '', set: () => {} } });
+  assert.deepEqual(await sendProblem({ library: none, open, info, text: 'Збірка без бібліотеки' }), { form: true });
+  assert.equal(new URL(issueForm(info, 'я'.repeat(3000))).searchParams.get('steps').length, 1500);
 });

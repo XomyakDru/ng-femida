@@ -234,6 +234,122 @@ test('файл даних: перезапуск, пошкодження, рез�
   fs.rmSync(dir, { recursive: true });
 });
 
+test('зображення: окремі файли, перехід зі старого формату, резервна копія', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file = path.join(dir, 'femida.json');
+  const assetsDir = path.join(dir, 'assets');
+  const url = (type, text) => `data:image/${type};base64,${Buffer.from(text).toString('base64')}`;
+  const pen = url('png', 'підпис'), seal = url('jpeg', 'печатка'), mark = url('webp', 'штамп');
+  const key = (u) => require('crypto').createHash('sha256').update(u).digest('hex').slice(0, 16);
+  const json = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const inline = (raw) => Object.values(raw.assets).filter((v) => v.startsWith('data:')).length;
+
+  // Старий формат: зображення всередині JSON, і .bak теж старий
+  const old = new Store(); // лише в пам’яті
+  const side = 'court';
+  old.data.settings.side = side;
+  Object.assign(old.data.settings.profiles[side], { signature: key(pen), seal: key(seal) });
+  old.data.stamps.push({ id: 's1', name: 'Штамп', asset: key(mark) });
+  const legacy = { ...old.data, assets: { [key(pen)]: pen, [key(seal)]: seal, [key(mark)]: mark } };
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  fs.writeFileSync(`${file}.bak`, JSON.stringify(legacy));
+
+  const a = new Store(file);
+  assert.equal(a.image(key(pen)), pen);
+  assert.equal(a.image(key(seal)), seal);
+  assert.equal(a.image('немає'), null);
+  assert.equal(a.image(null), null);
+  // Файли вже на диску, а JSON ще старий — збій тут нічого не губить
+  assert.deepEqual(fs.readdirSync(assetsDir).sort(), [`${key(seal)}.jpg`, `${key(pen)}.png`, `${key(mark)}.webp`].sort());
+  assert.deepEqual(fs.readFileSync(path.join(assetsDir, `${key(seal)}.jpg`)), Buffer.from('печатка'));
+  assert.equal(inline(json()), 3);
+  a.save();
+  assert.deepEqual(json().assets, { [key(pen)]: 'png', [key(seal)]: 'jpeg', [key(mark)]: 'webp' });
+  // Попередня версія лишається в .bak — у старому форматі, і вона відкривається
+  assert.equal(inline(JSON.parse(fs.readFileSync(`${file}.bak`, 'utf8'))), 3);
+  fs.writeFileSync(file, '{');
+  const r = new Store(file);
+  assert.ok(r.restored);
+  assert.equal(r.image(key(seal)), seal);
+  r.save();
+  assert.equal(inline(json()), 0);
+
+  // Перезапуск: зображення читаються з файлів
+  const b = new Store(file);
+  assert.equal(b.image(key(pen)), pen);
+  assert.equal(b.image(key(mark)), mark);
+  assert.equal(b.data.assets[key(pen)], 'png');
+
+  // Нове зображення: файл одразу, JSON — лише ключ
+  const extra = url('png', 'новий підпис');
+  const id = b.asset(extra);
+  assert.equal(id, key(extra));
+  assert.ok(fs.existsSync(path.join(assetsDir, `${id}.png`)));
+  assert.equal(b.asset(extra), id);
+  b.save();
+  assert.equal(json().assets[id], 'png');
+  assert.ok(fs.statSync(file).size < 2000, 'JSON без вбудованих зображень');
+
+  // Резервна копія — один файл у старому форматі; відновлення в іншому місці розкладає зображення у файли
+  const backup = JSON.parse(JSON.stringify(b.full()));
+  assert.equal(backup.assets[id], extra);
+  assert.equal(inline(backup), 4);
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file2 = path.join(dir2, 'femida.json');
+  const c = new Store(file2);
+  c.replace(backup);
+  assert.equal(c.image(id), extra);
+  assert.equal(fs.readdirSync(path.join(dir2, 'assets')).length, 4);
+  assert.equal(inline(JSON.parse(fs.readFileSync(file2, 'utf8'))), 0);
+  assert.equal(new Store(file2).image(key(seal)), seal);
+  // У пам’яті (тести) теж працює
+  const mem = new Store();
+  mem.replace(backup);
+  assert.equal(mem.image(key(mark)), mark);
+  assert.deepEqual(mem.full().assets, backup.assets);
+
+  // Файлів немає — дані відкриваються, зображень просто немає
+  fs.rmSync(assetsDir, { recursive: true });
+  const d = new Store(file);
+  assert.equal(d.list('stamps').length, 1);
+  assert.equal(d.image(key(pen)), null);
+  assert.deepEqual(d.full().assets, {});
+  d.save();
+  assert.equal(json().assets[key(pen)], 'png', 'ключ лишається: файл можна повернути');
+  // Ключ загубила старіша версія, а файл є — зображення знаходиться
+  fs.mkdirSync(assetsDir);
+  fs.writeFileSync(path.join(assetsDir, `${key(mark)}.webp`), 'штамп');
+  const e = new Store(file);
+  delete e.data.assets[key(mark)];
+  assert.equal(e.image(key(mark)), mark);
+  assert.equal(e.image('../femida'), null);
+  // Чужі ключі й види відкидаються
+  e.replace({ ...e.data, assets: { '../x': 'png', [key(pen)]: 'gif', [key(seal)]: 'jpeg' } });
+  assert.deepEqual(Object.keys(e.data.assets), [key(seal)]);
+  fs.rmSync(dir, { recursive: true });
+  fs.rmSync(dir2, { recursive: true });
+});
+
+test('зображення: невдалий запис файлу лишає зображення в JSON', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file = path.join(dir, 'femida.json');
+  // На місці теки assets — файл: записати зображення неможливо
+  fs.writeFileSync(path.join(dir, 'assets'), '');
+  const s = new Store(file);
+  const pen = `data:image/png;base64,${Buffer.from('підпис').toString('base64')}`;
+  const id = s.asset(pen);
+  s.save();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).assets[id], pen);
+  assert.equal(new Store(file).image(id), pen);
+  // Тека з’явилася — наступний запис переносить зображення у файл
+  fs.rmSync(path.join(dir, 'assets'));
+  const t = new Store(file);
+  t.save();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).assets[id], 'png');
+  assert.equal(new Store(file).image(id), pen);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('нумерація: вигляд, продовження, зміна й звільнення номера', () => {
   const { store, docs } = setup('pros');
   const sign = (options) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options });

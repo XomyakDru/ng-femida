@@ -395,10 +395,11 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     libraryDecide: ({ id, action, who }) => library.decide({ id, action, who }),
 
     // ---------- резервна копія ----------
+    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли. */
     async backup() {
       const r = await dialog.showSaveDialog(window(), { title: 'Резервна копія', defaultPath: path.join(exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }] });
       if (r.canceled) return null;
-      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.data, library: '', jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
+      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.full(), library: '', jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
       return { file: r.filePath };
     },
     async restore() {

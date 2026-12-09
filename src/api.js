@@ -10,7 +10,7 @@ const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require(
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
 const { must, clean, normPassport, PASSPORT_RE, now } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
-const { describe, docsAs } = require('./engine/shelf');
+const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
@@ -88,7 +88,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const scheduler = new Scheduler(store, { send: (job) => deliver({ ...job, id: job.doc }), notify, changed });
 
   // ---------- бібліотека ----------
-  const onShelf = (row) => describe(row, { side: settings().side, ...settings().profiles[settings().side] });
+  const post = () => ({ side: settings().side, ...settings().profiles[settings().side] });
+  const onShelf = (row) => describe(row, post());
   const favOf = (id) => store.list('favs').find((f) => f.ref === id);
   /** Зразок із сервера або з обраного: лише відомі поля, без чужого. */
   const getSample = async (id) => {
@@ -99,6 +100,33 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     const clear = sample(full.type, payload);
     must(clear, 'Зразок пошкоджено.');
     return { ...full, payload: clear };
+  };
+  const SORT = { top: 'popular', new: 'new', useful: 'useful' };
+  const byName = (a, b) => a[1].localeCompare(b[1], 'uk');
+  /**
+   * Сторінка бібліотеки. Вид, форму, час, текст і порядок відбирає сервер; орган — теж, через перелік видів, які той видає.
+   * Точна відповідність (форми чистого бланка, дозволені посаді) перевіряється тут, на отриманій сторінці.
+   */
+  const libraryPage = async ({ after = '', q = '', who = '', form = '', type = '', days = '', sort = 'top' } = {}) => {
+    const offered = offer(who, post());
+    // Форма чи вид, яких цей орган не видає, скидаються
+    const forms = [...new Map(offered.flatMap((x) => x.forms.map((f) => [f.label, f.form])))].sort(byName);
+    if (!forms.some(([k]) => k === form)) form = '';
+    const kinds = offered.filter((x) => !form || x.forms.some((f) => f.label === form));
+    if (!kinds.some((x) => x.type === type)) type = '';
+    const types = type ? [type] : who ? kinds.map((x) => x.type) : [];
+    const options = { forms, types: kinds.map((x) => [x.type, x.typeName]).sort(byName) };
+    const filters = { form, type };
+    if (who && !types.length) return { items: [], next: '', options, filters };
+    const query = { sort: SORT[sort] ?? 'popular', limit: '60' };
+    if (after) query.after = String(after);
+    if (String(q).trim()) query.q = clean(q, 100);
+    if (types.length) query.type = types.join(',');
+    if (form) query.label = form;
+    if (Number(days) > 0) query.since = String(Date.now() - Number(days) * 864e5);
+    const r = await library.list(query);
+    const items = r.items.map(onShelf).filter((x) => x && (!who || (who === 'mine' ? x.mine : x.sides.includes(who)))).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) }));
+    return { items, next: typeof r.next === 'string' ? r.next : '', options, filters };
   };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [
@@ -291,16 +319,20 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     dragItem: ({ id }) => drag.get(id),
 
     // ---------- бібліотека зразків ----------
-    /** Усі зразки; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
-    async library() {
+    /** Обране й перша сторінка зразків за фільтрами; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
+    async library(filters) {
       const favs = store.list('favs').map(({ ref, type, label, title, note, author, at, taken }) => onShelf({ id: ref, type, label, title, note, author, at, taken, fav: true })).filter(Boolean);
-      const base = { favs, items: [], error: '', signedIn: library.signedIn() };
+      const base = { favs, items: [], next: '', options: { forms: [], types: [] }, filters: {}, error: '', signedIn: library.signedIn() };
       try {
-        return { ...base, items: (await library.list()).items.map(onShelf).filter(Boolean).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) })) };
+        return { ...base, ...(await libraryPage(filters)) };
       } catch (e) {
         return { ...base, error: e.message };
       }
     },
+    /** Наступна сторінка (after) або та сама перша за новими фільтрами. */
+    libraryPage: (filters) => libraryPage(filters),
+    /** «Корисно»: { on, useful } */
+    voteSample: ({ id, on }) => library.vote(String(id), on === true),
     async sample({ id }) {
       const { payload, ...row } = await getSample(String(id));
       const options = optionsOf(payload);

@@ -27,7 +27,8 @@ function createLibrary({ url, request, session }) {
   return {
     on: Boolean(url),
     signedIn: () => Boolean(session.get()),
-    list: () => ask('/list'),
+    /** Без query — увесь список (до 2000); з query — сторінка: { items, next }. */
+    list: (query) => ask(`/list${query ? `?${new URLSearchParams(query)}` : ''}`),
     item: (id) => ask(`/item/${encodeURIComponent(id)}`),
     take: (id) => ask('/take', { id }),
     async login(token) { session.set((await ask('/login', { token })).session); },
@@ -36,6 +37,7 @@ function createLibrary({ url, request, session }) {
     // Перевірка тексту триває кілька секунд
     share: (x) => ask('/share', x, 110000),
     report: (id, reason) => ask('/report', { id, reason }),
+    vote: (id, on) => ask('/vote', { id, on: on === true }),
     remove: (id) => ask('/remove', { id }),
     desk: () => ask('/desk'),
     decide: (x) => ask('/decide', x),

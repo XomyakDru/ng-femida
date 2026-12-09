@@ -15,6 +15,13 @@
     UI.toast('Підтвердьте вхід у браузері.');
     return (await UI.call('libraryLogin')) !== undefined;
   };
+  /** Скарга чи «Корисно» — лише після входу: спершу спитати. */
+  const signedIn = async () => {
+    if (UI.state.signedIn) return true;
+    if (!(await UI.confirm('Увійдіть через Discord', 'Бібліотека дізнається лише ваше ім’я. Прав на серверах вона не отримує.', 'Увійти')) || !(await signIn())) return false;
+    await UI.refresh();
+    return true;
+  };
 
   /** Бланк у панелі: перемальовується, коли змінюється ширина чи завантажилися шрифти. */
   function sheet(desk, get) {
@@ -34,7 +41,7 @@
   // ───────── список ─────────
   Pages.library = async (root) => {
     root.innerHTML = `${UI.head('Бібліотека', ABOUT)}<p class="muted">Завантажую…</p>`;
-    const data = await UI.call('library');
+    const data = await UI.call('library', view.all);
     if (!data || !root.isConnected) return;
     const mine = data.signedIn && !data.error ? await UI.ask('mySamples') : null;
     const me = mine?.ok ? mine.value : null;
@@ -47,8 +54,8 @@
     const body = $('[data-body]', root);
     const draw = () => {
       for (const b of $$('[data-tab]', root)) b.classList.toggle('on', b.dataset.tab === view.tab);
-      if (view.tab === 'all') cards(body, data.items, data.error);
-      if (view.tab === 'fav') cards(body, data.favs, '', true);
+      if (view.tab === 'all') shelf(body, data);
+      if (view.tab === 'fav') cards(body, data.favs);
       if (view.tab === 'mine') own(body, me, data.error || (mine && !mine.ok && UI.state.signedIn ? mine.error : ''));
       if (view.tab === 'desk') ruling(body, desk);
     };
@@ -66,42 +73,102 @@
   const PERIOD = [['7', 'За тиждень'], ['30', 'За місяць'], ['365', 'За рік']];
   const SORT = { top: (a, b) => b.taken - a.taken || b.at - a.at, new: (a, b) => b.at - a.at, name: (a, b) => a.title.localeCompare(b.title, 'uk') };
   const unique = (rows, key, name) => [...new Map(rows.map((x) => [x[key], x[name]]))].sort((a, b) => a[1].localeCompare(b[1], 'uk'));
+  const TOOLS = `<div class="tools filters"><input type="search" placeholder="Назва, опис або автор" aria-label="Пошук"><select data-f="who" aria-label="Хто видає"></select><select data-f="form" aria-label="Форма"></select><select data-f="type" aria-label="Вид документа"></select><select data-f="days" aria-label="Коли додано"></select><select data-f="sort" aria-label="Порядок"></select></div>
+    <p class="row small muted found"><span data-count></span><button class="btn sm ghost" data-reset>Скинути фільтри</button></p><div class="tiles"></div>`;
+  const whoList = (f) => UI.opts([['mine', 'Для моєї посади'], ...Object.entries(UI.state.meta.sides).map(([k, x]) => [k, x.name])], f.who, 'Усі органи');
+  const filtered = (f) => Boolean(f.q || f.who || f.form || f.type || f.days);
+  const tile = (x, fav) => {
+    const { sides } = UI.state.meta;
+    return `<button class="card tile" data-id="${esc(x.id)}"><span class="row"><span class="chip">${esc(x.form)}</span>${x.mine ? '' : `<span class="chip dim">${esc(x.sides.map((k) => sides[k].name).join(', '))}</span>`}${x.fav && !fav ? '<span class="chip ok">в обраному</span>' : ''}</span><b>${esc(x.title)}</b>${x.note ? `<span class="about">${esc(x.note)}</span>` : ''}<small>${line(x.typeName, x.author, x.taken ? `взяли: ${x.taken}` : '', x.useful ? `корисно: ${x.useful}` : '', day(x.at))}</small></button>`;
+  };
+  /** Пошук і списки; change(ключ) — після зміни фільтра. */
+  function tools(root, f, change) {
+    root.innerHTML = TOOLS;
+    $('input', root).value = f.q;
+    $('input', root).oninput = (e) => { f.q = e.target.value; change('q'); };
+    for (const el of $$('[data-f]', root)) el.onchange = () => { f[el.dataset.f] = el.value; change(el.dataset.f); };
+    $('[data-reset]', root).onclick = () => { Object.assign(f, { q: '', who: '', form: '', type: '', days: '' }); $('input', root).value = ''; change('reset'); };
+  }
 
-  function cards(root, rows, error, fav = false) {
-    if (error) { offline(root, error); return; }
+  /** Усі зразки: сторінками з сервера. Фільтри відбирає сервер, тож у списках — усе, що видає обраний орган. */
+  function shelf(root, data) {
+    if (data.error) { offline(root, data.error); return; }
+    const f = view.all;
+    let { items: rows, next, options } = data;
+    let seq = 0;
+    let timer = 0;
+    Object.assign(f, data.filters);
+    tools(root, f, (key) => {
+      clearTimeout(timer);
+      box.classList.add('busy');
+      // Текст — коли людина зупинилася, решта — одразу
+      timer = setTimeout(() => load(false), key === 'q' ? 300 : 0);
+    });
+    root.insertAdjacentHTML('beforeend', '<p class="more hidden"><button class="btn" data-more>Показати ще</button></p>');
+    const box = $('.tiles', root);
+    const more = $('[data-more]', root);
+    const draw = () => {
+      const lists = { who: whoList(f), form: UI.opts(options.forms, f.form, 'Усі форми'), type: UI.opts(options.types, f.type, 'Усі види'), days: UI.opts(PERIOD, f.days, 'За весь час'), sort: UI.opts([['top', 'Спершу популярні'], ['useful', 'Спершу корисні'], ['new', 'Спершу нові']], f.sort) };
+      for (const el of $$('[data-f]', root)) el.innerHTML = lists[el.dataset.f];
+      $('[data-count]', root).textContent = rows.length ? `Показано: ${rows.length}${next ? ', є ще' : ''}` : '';
+      $('[data-reset]', root).classList.toggle('hidden', !filtered(f));
+      box.classList.remove('busy');
+      if (!rows.length && !next) {
+        box.innerHTML = filtered(f) ? UI.empty('Нічого не знайдено', 'Змініть пошук або скиньте фільтри.') : UI.empty('Зразків ще немає', 'Поділіться своїм документом, і він з’явиться першим.');
+      } else {
+        box.innerHTML = rows.map((x) => tile(x)).join('');
+        for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('sample', { id: b.dataset.id });
+      }
+      more.parentElement.classList.toggle('hidden', !next);
+    };
+    /** Перша сторінка за фільтрами або наступна (add). Пізніша відповідь перекриває ранішу. */
+    const load = async (add) => {
+      const n = (seq += 1);
+      const r = await UI.ask('libraryPage', { ...f, after: add ? next : '' });
+      if (n !== seq || !root.isConnected) return;
+      box.classList.remove('busy');
+      if (!r.ok) { UI.toast(r.error, { bad: true }); return; }
+      Object.assign(f, r.value.filters);
+      ({ next, options } = r.value);
+      // На стику сторінок зразок міг зрушити: без повторів
+      rows = add ? [...rows, ...r.value.items.filter((x) => !rows.some((y) => y.id === x.id))] : r.value.items;
+      draw();
+    };
+    more.onclick = () => UI.busy(more, () => load(true));
+    draw();
+  }
+
+  /** Обране: усе вже на цьому комп’ютері, тож відбирається тут і працює без інтернету. */
+  function cards(root, rows) {
     if (!rows.length) {
-      root.innerHTML = fav ? UI.empty('Обраного ще немає', 'Відкрийте зразок і натисніть «В обране». Він працюватиме й без інтернету.') : UI.empty('Зразків ще немає', 'Поділіться своїм документом, і він з’явиться першим.');
+      root.innerHTML = UI.empty('Обраного ще немає', 'Відкрийте зразок і натисніть «В обране». Він працюватиме й без інтернету.');
       return;
     }
-    const f = fav ? view.fav : view.all;
-    const sides = UI.state.meta.sides;
+    const f = view.fav;
     const has = {
       who: (x) => !f.who || (f.who === 'mine' ? x.mine : x.sides.includes(f.who)), form: (x) => !f.form || x.label === f.form, type: (x) => !f.type || x.type === f.type,
       days: (x) => !f.days || x.at > Date.now() - f.days * 864e5, q: (x) => UI.hasText(f.q, x.title, x.note, x.typeName, x.form, x.author),
     };
-    root.innerHTML = `<div class="tools filters"><input type="search" placeholder="Назва, опис або автор" aria-label="Пошук" value="${esc(f.q)}"><select data-f="who" aria-label="Хто видає"></select><select data-f="form" aria-label="Форма"></select><select data-f="type" aria-label="Вид документа"></select><select data-f="days" aria-label="Коли додано"></select><select data-f="sort" aria-label="Порядок"></select></div>
-      <p class="row small muted found"><span data-count></span><button class="btn sm ghost" data-reset>Скинути фільтри</button></p><div class="tiles"></div>`;
-    const box = $('.tiles', root);
     const draw = () => {
       // У списках лише те, що є серед зразків обраного органу (а види — ще й обраної форми)
       const near = rows.filter(has.who);
       if (!near.some(has.form)) f.form = '';
       const kinds = near.filter(has.form);
       if (!kinds.some(has.type)) f.type = '';
+      if (!SORT[f.sort]) f.sort = 'top';
       const lists = {
-        who: UI.opts([['mine', 'Для моєї посади'], ...Object.entries(sides).map(([k, s]) => [k, s.name])], f.who, 'Усі органи'), form: UI.opts(unique(near, 'label', 'form'), f.form, 'Усі форми'),
+        who: whoList(f), form: UI.opts(unique(near, 'label', 'form'), f.form, 'Усі форми'),
         type: UI.opts(unique(kinds, 'type', 'typeName'), f.type, 'Усі види'), days: UI.opts(PERIOD, f.days, 'За весь час'), sort: UI.opts([['top', 'Спершу популярні'], ['new', 'Спершу нові'], ['name', 'За назвою']], f.sort),
       };
       for (const el of $$('[data-f]', root)) el.innerHTML = lists[el.dataset.f];
       const found = rows.filter((x) => Object.values(has).every((ok) => ok(x))).sort(SORT[f.sort]);
       $('[data-count]', root).textContent = `Знайдено: ${found.length}`;
-      $('[data-reset]', root).classList.toggle('hidden', !(f.q || f.who || f.form || f.type || f.days));
-      box.innerHTML = found.slice(0, 200).map((x) => `<button class="card tile" data-id="${esc(x.id)}"><span class="row"><span class="chip">${esc(x.form)}</span>${x.mine ? '' : `<span class="chip dim">${esc(x.sides.map((k) => sides[k].name).join(', '))}</span>`}${x.fav && !fav ? '<span class="chip ok">в обраному</span>' : ''}</span><b>${esc(x.title)}</b>${x.note ? `<span class="about">${esc(x.note)}</span>` : ''}<small>${line(x.typeName, x.author, x.taken ? `взяли: ${x.taken}` : '', day(x.at))}</small></button>`).join('');
+      $('[data-reset]', root).classList.toggle('hidden', !filtered(f));
+      box.innerHTML = found.slice(0, 200).map((x) => tile(x, true)).join('');
       for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('sample', { id: b.dataset.id });
     };
-    $('input', root).oninput = (e) => { f.q = e.target.value; draw(); };
-    for (const el of $$('[data-f]', root)) el.onchange = () => { f[el.dataset.f] = el.value; draw(); };
-    $('[data-reset]', root).onclick = () => { Object.assign(f, { q: '', who: '', form: '', type: '', days: '' }); $('input', root).value = ''; draw(); };
+    tools(root, f, draw);
+    const box = $('.tiles', root);
     draw();
   }
 
@@ -164,8 +231,16 @@
     if (!x) { UI.go('library'); return; }
     root.innerHTML = `<div class="doc"><section class="card pane desk"><div class="scroll" data-desk></div></section><section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="До бібліотеки" aria-label="До бібліотеки">${UI.icon('back')}</button><h2>${esc(x.title)}</h2></div>
       <div class="scroll">${x.note ? `<p style="margin-bottom:16px;overflow-wrap:anywhere">${esc(x.note)}</p>` : ''}<dl class="kv"><dt>Вид</dt><dd>${esc(x.typeName)}</dd><dt>Форма</dt><dd>${esc(x.form)}</dd>${x.author ? `<dt>Автор</dt><dd>${esc(x.author)}</dd>` : ''}<dt>Додано</dt><dd>${esc(day(x.at))}</dd></dl>
-      <div class="acts">${x.mine ? `<button class="btn pri" data-a="use">${UI.icon('plus')}Створити за зразком</button>` : `<p class="small muted">Ваша посада такий документ не видає. Його видають: ${esc(x.who.slice(0, 6).join(', '))}${x.who.length > 6 ? ' та інші' : ''}.</p>`}<button class="btn" data-a="fav">${UI.icon('star')}${x.fav ? 'Прибрати з обраного' : 'В обране'}</button><button class="btn ghost" data-a="report">${UI.icon('flag')}Поскаржитися</button></div></div></section></div>`;
+      <div class="acts">${x.mine ? `<button class="btn pri" data-a="use">${UI.icon('plus')}Створити за зразком</button>` : `<p class="small muted">Ваша посада такий документ не видає. Його видають: ${esc(x.who.slice(0, 6).join(', '))}${x.who.length > 6 ? ' та інші' : ''}.</p>`}<button class="btn" data-a="fav">${UI.icon('star')}${x.fav ? 'Прибрати з обраного' : 'В обране'}</button><button class="btn" data-a="useful"></button><button class="btn ghost" data-a="report">${UI.icon('flag')}Поскаржитися</button></div></div></section></div>`;
     sheet($('[data-desk]', root), () => x.doc)();
+    const useful = $('[data-a=useful]', root);
+    const showUseful = () => {
+      useful.innerHTML = `${UI.icon('like')}Корисно${x.useful ? ` · ${x.useful}` : ''}`;
+      useful.classList.toggle('on', Boolean(x.voted));
+      useful.setAttribute('aria-pressed', String(Boolean(x.voted)));
+      useful.title = x.voted ? 'Ви позначили зразок корисним. Натисніть ще раз, щоб скасувати.' : 'Позначте, якщо зразок допоміг: такі зразки вище в списку.';
+    };
+    showUseful();
     const acts = {
       use: () => { UI.ask('sampleTaken', { id }); return UI.go('edit', { type: x.type, input: x.input, options: x.options }); },
       fav: async () => {
@@ -174,11 +249,15 @@
         UI.toast(on ? 'Додано в обране.' : 'Прибрано з обраного.');
         if (on) UI.redraw(); else UI.go('library');
       },
+      useful: async () => {
+        if (!(await signedIn())) return;
+        const r = await UI.call('voteSample', { id, on: !x.voted });
+        if (r === undefined) return;
+        Object.assign(x, { voted: r.on, useful: r.useful });
+        showUseful();
+      },
       report: async () => {
-        if (!UI.state.signedIn) {
-          if (!(await UI.confirm('Увійдіть через Discord', 'Бібліотека дізнається лише ваше ім’я. Прав на серверах вона не отримує.', 'Увійти')) || !(await signIn())) return;
-          await UI.refresh();
-        }
+        if (!(await signedIn())) return;
         const sent = await UI.modal({ title: 'Що не так зі зразком?', ok: 'Надіслати', html: '<label class="f"><textarea rows="3" maxlength="300" aria-label="Причина"></textarea></label>', onOk: async (b) => (await UI.call('reportSample', { id, reason: $('textarea', b).value })) !== undefined });
         if (sent) UI.toast('Дякуємо, скаргу надіслано.');
       },

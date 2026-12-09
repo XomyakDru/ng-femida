@@ -232,8 +232,9 @@ async function run() {
   await click('[data-tab=all]');
   await until("document.querySelector('.tiles [data-id]')", 'зразок у списку');
   await shot('12-library');
-  const shownCards = () => js("return document.querySelectorAll('.tiles [data-id]').length");
-  assert.equal(await js("return document.querySelector('[data-f=form] option:last-child').textContent"), 'Вирок');
+  // Зразки приходять сторінками: після зміни фільтра чекаємо на відповідь сервера
+  const shownCards = async () => { await wait(20); await until("!document.querySelector('.tiles.busy')", 'сторінка зразків'); return js("return document.querySelectorAll('.tiles [data-id]').length"); };
+  assert.ok((await js("return [...document.querySelectorAll('[data-f=form] option')].map((o) => o.textContent)")).includes('Вирок'));
   await fill('[data-f=who]', 'gov');
   assert.equal(await shownCards(), 0);
   await click('[data-reset]');
@@ -252,7 +253,14 @@ async function run() {
   await click('.tiles [data-id]');
   await until("document.querySelector('.doc [data-desk] article.sheet')", 'зразок іншої посади');
   assert.equal(await js("return Boolean(document.querySelector('[data-a=use]'))"), false);
+  // «Корисно»: увійшли раніше, голос рахується й знімається
+  await click('[data-a=useful]');
+  await until("document.querySelector('[data-a=useful].on')?.textContent.includes('Корисно · 1')", 'корисно');
   await shot('12-library-other');
+  await click('[data-a=useful]');
+  await until("!document.querySelector('[data-a=useful].on') && document.querySelector('[data-a=useful]').textContent.trim() === 'Корисно'", 'голос знято');
+  await click('[data-a=useful]');
+  await until("document.querySelector('[data-a=useful].on')", 'корисно знову');
   await js("await UI.go('library')");
   await until("document.querySelector('[data-reset]')", 'фільтри');
   await click('[data-reset]');
@@ -260,6 +268,29 @@ async function run() {
   await click('.tiles [data-id]');
   await until("document.querySelector('.doc [data-desk] article.sheet')", 'перегляд зразка');
   await shot('12-library-sample');
+  // Багато зразків: перша сторінка й «Показати ще»
+  for (let i = 0; i < 70; i += 1) await cloud.env.DB.prepare("INSERT INTO items (id, type, label, title, note, payload, hash, who, author, shown, status, at) VALUES (?, 'free', 'НАК', ?, '', '{\"input\":{}}', '', 'y', 'Ніна', 1, 'published', ?)").bind(`10000000-0000-0000-0000-${String(i).padStart(12, '0')}`, `Наказ ${i}`, Date.now() - 1e6 - i).run();
+  await js("await UI.go('library')");
+  await until("document.querySelector('[data-reset]')", 'фільтри');
+  await click('[data-reset]');
+  assert.equal(await shownCards(), 60);
+  await until("!document.querySelector('.more').classList.contains('hidden')", 'кнопка «Показати ще»');
+  await fill('[data-f=sort]', 'useful');
+  assert.equal(await shownCards(), 60);
+  assert.equal(await js("return document.querySelector('.tiles [data-id] b').textContent"), 'Наказ про чергування');
+  await click('[data-more]');
+  for (let i = 0; i < 100 && (await shownCards()) < 74; i += 1) await wait(50);
+  assert.equal(await shownCards(), 74);
+  assert.ok(await js("return document.querySelector('.more').classList.contains('hidden')"));
+  await shot('12-library-more');
+  await js(`await UI.go('sample', { id: ${JSON.stringify((await js("return document.querySelector('.tiles [data-id]').dataset.id")))} })`);
+  await until("document.querySelector('[data-a=fav]')", 'зразок');
+  await js("await UI.go('library')");
+  await until("document.querySelector('[data-reset]')", 'фільтри');
+  await fill('[data-f=who]', 'mine');
+  await shownCards();
+  await click('.tiles [data-id]');
+  await until("document.querySelector('.doc [data-desk] article.sheet')", 'перегляд зразка');
   await click('[data-a=fav]');
   await until("document.querySelector('[data-a=fav]')?.textContent.includes('Прибрати')", 'в обраному');
   // Без зв’язку обране працює

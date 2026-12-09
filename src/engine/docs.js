@@ -54,7 +54,7 @@ function noLinks(text) {
 class LawError extends UserError {}
 
 class Docs {
-  constructor(store, court) { this.store = store; this.court = court; }
+  constructor(store, court) { this.store = store; this.court = court; this.hay = new WeakMap(); }
   get settings() { return this.store.data.settings; }
   get side() { return this.settings.side; }
 
@@ -449,9 +449,23 @@ class Docs {
     return this.store.list('docs').filter((d) => d.side === this.side).sort((a, b) => b.publishedAt - a.publishedAt).map((d) => ({
       id: d.id, type: d.type, typeName: BY_KEY[d.type]?.title ?? '', group: d.group, regNo: d.regNo, title: d.title, status: d.status,
       publishedAt: d.publishedAt, signerName: d.signerName, verify: d.verify ?? '', due: d.due ?? null, done: Boolean(d.done),
-      // Для пошуку в журналі: назва, шапка й текст без розмітки «**»
-      text: [d.title, ...(d.heading ?? []), ...(d.body ?? [])].join(' ').replaceAll('**', ''),
     }));
+  }
+
+  /** Текст документа для пошуку малими літерами, без розмітки «**». Запам’ятовується, доки документ не змінився. */
+  haystack(d) {
+    const key = [d.regNo, d.title, d.verify, d.signerName, d.heading, d.body];
+    const had = this.hay.get(d);
+    if (had && had.key.every((x, i) => x === key[i])) return had.text;
+    const text = [d.regNo, d.title, d.verify, d.signerName, ...(d.heading ?? []), ...(d.body ?? [])].join(' ').replaceAll('**', '').toLowerCase();
+    this.hay.set(d, { key, text });
+    return text;
+  }
+
+  /** Пошук у журналі: номер, назва, код перевірки, підписант, шапка й текст. Повертає id знайдених документів. */
+  search(q, type = '') {
+    const want = String(q ?? '').trim().toLowerCase().slice(0, 200);
+    return this.store.list('docs').filter((d) => d.side === this.side && (!type || d.type === type) && this.haystack(d).includes(want)).map((d) => d.id);
   }
 
   // Указ скасовують указом, решту — актом свого органу
@@ -500,8 +514,8 @@ class Docs {
   /** Що потребує уваги сьогодні: строки документів (минули або спливають за добу) і строки справ. */
   today(within = 24 * H) {
     const t = now();
-    const docs = this.list().filter((d) => d.due && !d.done && d.status === 'published' && d.due - t <= within)
-      .map((d) => ({ kind: 'doc', id: d.id, no: d.regNo, title: d.title || d.typeName, what: 'строк виконання', at: d.due, late: d.due < t }));
+    const docs = this.store.list('docs').filter((d) => d.side === this.side && d.due && !d.done && d.status === 'published' && d.due - t <= within)
+      .map((d) => ({ kind: 'doc', id: d.id, no: d.regNo, title: d.title || BY_KEY[d.type]?.title || '', what: 'строк виконання', at: d.due, late: d.due < t }));
     return [...docs, ...this.court.deadlines(this.side, within)].sort((a, b) => a.at - b.at);
   }
 

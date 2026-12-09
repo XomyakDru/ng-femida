@@ -115,14 +115,29 @@
     const types = [...new Map(docs.map((d) => [d.type, d.typeName])).entries()];
     root.innerHTML = `${head('Журнал', `Підписаних документів: ${docs.length}`)}<div class="tools"><input type="search" placeholder="Номер, назва, текст або ім’я" aria-label="Пошук"><select aria-label="Вид документа">${UI.opts(types, '', 'Усі види')}</select></div><div class="list"></div>`;
     const [q, sel, box] = [$('input', root), $('select', root), $('.list', root)];
+    let found = null;
+    let seq = 0;
+    let timer = 0;
     const draw = () => {
-      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && hasText(q.value, d.regNo, d.title, d.verify, d.signerName, d.text));
+      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && (!found || found.has(d.id)));
       box.innerHTML = rows.slice(0, 300).map((d) => `<button class="entry" data-id="${esc(d.id)}"><span class="no">${esc(d.regNo)}</span><span class="t"><b>${esc(d.title || d.typeName)}</b><small>${esc(dt(d.publishedAt))} · ${esc(d.signerName)}</small></span>${dueChip(d)}${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : ''}</button>`).join('')
         || empty('Нічого не знайдено', 'Змініть пошук або вид документа.');
       for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('doc', { id: b.dataset.id });
     };
-    q.oninput = draw;
-    sel.onchange = draw;
+    // Без пошуку — увесь список одразу; з пошуком текст шукає основний процес, коли людина зупинилася
+    const find = (pause) => {
+      clearTimeout(timer);
+      const n = (seq += 1);
+      if (!q.value.trim()) { found = null; draw(); return; }
+      timer = setTimeout(async () => {
+        const r = await UI.ask('searchDocs', { q: q.value, type: sel.value });
+        if (n !== seq || !root.isConnected) return;
+        found = new Set(r.ok ? r.value : []);
+        draw();
+      }, pause);
+    };
+    q.oninput = () => find(200);
+    sel.onchange = () => find(0);
     draw();
     $('.head', root).insertAdjacentHTML('beforeend', UI.csvButton());
     UI.wireCsv(root, 'journal');

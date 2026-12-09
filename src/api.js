@@ -277,6 +277,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     renumber: ({ id, regNo, force }) => docs.renumber(id, regNo, force === true),
     saveNumbering: ({ rows }) => docs.saveNumbering(rows),
     numberingIssues: () => docs.numberingIssues(),
+    /** Пошук у журналі: id документів, у яких є текст q (вид type — за бажанням). */
+    searchDocs: ({ q, type }) => docs.search(q, type),
     setDone: ({ id, done }) => docs.setDone(id, done),
 
     // ---------- кадровий реєстр ----------

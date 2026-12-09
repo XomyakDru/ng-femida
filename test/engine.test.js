@@ -188,8 +188,15 @@ test('журнал: пошук по тексту документа', () => {
   const { docs } = setup('judge');
   docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c1', descr: 'а', motive: 'б' }, options: { override: { on: true, head1: 'ДОВІДКА', head2: 'Особлива', title: 'Своя назва', signerTitle: '', body: 'Перший абзац про **Петра Умовного**\n\nДругий абзац' } } });
   const [row] = docs.list();
-  for (const part of ['Своя назва', 'ДОВІДКА', 'Особлива', 'про Петра Умовного', 'Другий абзац']) assert.ok(row.text.includes(part), part);
-  assert.doesNotMatch(row.text, /\*\*/);
+  assert.equal(row.text, undefined, 'у списку журналу тексту немає');
+  for (const part of ['Своя назва', 'ДОВІДКА', 'особлива', 'про Петра Умовного', 'ДРУГИЙ абзац', row.regNo, row.verify, 'Тест']) assert.deepEqual(docs.search(` ${part} `), [row.id], part);
+  assert.deepEqual(docs.search('**Петра'), [], 'розмітки «**» в пошуку немає');
+  assert.deepEqual(docs.search('Своя назва', 'ukh'), [row.id]);
+  assert.deepEqual(docs.search('Своя назва', 'post'), []);
+  // Змінився документ — змінився й пошук
+  docs.store.get('docs', row.id).body = ['Новий текст'];
+  assert.deepEqual(docs.search('Другий абзац'), []);
+  assert.deepEqual(docs.search('новий текст'), [row.id]);
 });
 
 test('звіт про проблему: без посилань і шляхів, до 300 знаків', () => {

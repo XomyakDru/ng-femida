@@ -577,8 +577,8 @@ test('перевірка нумерації: пропуски, повтори, �
   sign('Б/Н');
   sign('ПРП-7');
   assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 6; номер 7 повторюється');
-  // «Наступний» повернули назад — уже є номери, що зіткнуться
-  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '005', post: '' }]);
+  // Лічильник відстав (номер вписали вручну меншим) — уже є номери, що зіткнуться
+  store.data.counters[docs.counterKey('ПРП')] = 4;
   assert.deepEqual(docs.numberingIssues()[0].above, [5, 7]);
   assert.match(docs.numberingIssues()[0].text, /номери 5, 7 уже є, а наступним стоїть 5$/);
   docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '008', post: '' }]);
@@ -596,6 +596,32 @@ test('перевірка нумерації: пропуски, повтори, �
   store.data.settings.side = 'gov';
   Object.assign(store.data.settings.profiles.gov, { name: 'Тест', position: 'kau' });
   assert.deepEqual(docs.numberingIssues(), []);
+});
+
+test('перевірка нумерації: після початку нумерації спочатку старі номери не заважають', () => {
+  const { store, docs } = setup('pros');
+  const sign = (regNo) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options: regNo ? { regNo } : {}, force: true });
+  const old = [sign(), sign(), sign(), sign('ПРП-006')];
+  // Збереження таблиці без зміни «Наступного» нічого не перезапускає
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '007', post: '' }]);
+  assert.equal(docs.rule('ПРП').since, undefined);
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 5');
+  // Новий рік: знову з 1
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '001', post: '' }]);
+  const since = docs.rule('ПРП').since;
+  assert.ok(since > 0);
+  for (const d of old) store.get('docs', d.id).publishedAt = since - 1000;
+  assert.deepEqual(docs.numberingIssues(), []);
+  sign(); sign();
+  assert.deepEqual(docs.numberingIssues(), [], 'повтори зі старими номерами не рахуються');
+  sign('ПРП-005');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 3, 4');
+  // Наступні збереження таблиці межу не зсувають, а дані після перезапуску її пам’ятають
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '006', post: '' }]);
+  assert.equal(docs.rule('ПРП').since, since);
+  const again = new Store();
+  again.replace(JSON.parse(JSON.stringify(store.data)));
+  assert.equal(again.data.numbering[docs.counterKey('ПРП')].since, since);
 });
 
 test('«Сьогодні»: строки документів і справ', () => {

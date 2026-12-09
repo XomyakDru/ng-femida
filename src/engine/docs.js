@@ -222,17 +222,30 @@ class Docs {
       return { key: this.counterKey(clean(r.label, 40)), count: Number(next) - 1, rule: { pre: clean(r.pre, 20), post: clean(r.post, 15), width: next.length } };
     });
     for (const r of ready) {
+      const was = this.store.data.numbering[r.key];
+      const moved = r.count !== (this.store.data.counters[r.key] ?? 0);
       this.store.data.counters[r.key] = r.count;
       this.store.data.numbering[r.key] = r.rule;
+      // Нумерацію почали спочатку (наприклад, новий рік): «Наступний» змінили й він не більший за наявний номер.
+      // Тоді перевірка дивиться лише на документи після цієї зміни, інакше старі номери вічно були б «повторами»
+      const label = r.key.slice(this.counterKey('').length);
+      const top = Math.max(0, ...this.store.list('docs').filter((d) => d.side === this.side && d.label === label && d.regNo).map((d) => this.countOf(label, d.regNo) ?? 0));
+      const since = moved && r.count < top ? now() : Number(was?.since) || 0;
+      if (since) r.rule.since = since;
     }
     this.store.save();
   }
 
-  /** Перевірка журналу за кожною серією номерів: пропуски, повтори й номери, не менші за «Наступний». Номери іншого вигляду не рахуються. */
+  /**
+   * Перевірка журналу за кожною серією номерів: пропуски, повтори й номери, не менші за «Наступний». Номери іншого вигляду
+   * не рахуються, як і документи до того, як нумерацію почали спочатку (див. saveNumbering).
+   */
   numberingIssues() {
     const series = new Map();
     for (const d of this.store.list('docs')) {
       if (d.side !== this.side || !d.label || !d.regNo) continue;
+      // Документи до того, як нумерацію почали спочатку, не рахуються
+      if (d.publishedAt < (Number(this.rule(d.label).since) || 0)) continue;
       const n = this.countOf(d.label, d.regNo);
       if (n === null) continue;
       if (!series.has(d.label)) series.set(d.label, []);

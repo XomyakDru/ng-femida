@@ -216,6 +216,8 @@ async function run() {
   let report = '';
   shell.openExternal = async (url) => { report = url; };
   assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
+  // Помилка фонової дії (автозбереження чернетки) людині не показується й «останньою» не стає
+  assert.equal((await js("return femida.call('saveDraft', { type: 'немає' })")).ok, false);
   await js("await UI.go('settings')");
   // Ключа пакета правил у збірці ще немає: діють вбудовані, кнопки повернення немає
   assert.equal(await js("return document.querySelector('[data-rules]').textContent.trim()"), 'Правила: вбудовані');

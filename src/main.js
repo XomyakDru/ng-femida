@@ -30,6 +30,8 @@ let updater = null;
 let update = '';
 // Остання помилка, яку побачила людина: лише в пам’яті, для «Повідомити про проблему»
 let lastError = '';
+// Дії, помилок яких людина не бачить (фонові або тихі), і сам звіт: їхня помилка не стає «останньою»
+const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library']);
 
 // Малює процесор, а не відеокарта: поруч працює гра, і її відеопам’ять лишається їй
 app.disableHardwareAcceleration();
@@ -152,7 +154,7 @@ function start() {
       return await answer(() => {
         if (!Object.hasOwn(api, name) || name === 'dragItem') throw new UserError('Невідома дія.');
         return api[name](arg ?? {});
-      }, name !== 'reportProblem');
+      }, !QUIET.has(name));
     } finally {
       active -= counts;
       quitIfIdle();

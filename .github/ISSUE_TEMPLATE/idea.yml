@@ -1,0 +1,14 @@
+name: Ідея
+description: Чого бракує в застосунку
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Що додати або змінити
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Навіщо
+      description: Яку справу це полегшить. Наприклад, який документ, орган чи посада.

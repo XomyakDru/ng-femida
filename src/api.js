@@ -8,21 +8,26 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, clean, normPassport, PASSPORT_RE, now } = require('./engine/util');
+const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
-const { describe, docsAs } = require('./engine/shelf');
+const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
+const { buildRegistry, stateText } = require('./engine/registry');
+const { toCsv } = require('./engine/csv');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
 const { createLibrary } = require('./library');
+const { sendProblem } = require('./problem');
+const { createRules } = require('./rules');
 const { Scheduler } = require('./scheduler');
 const { discordClientId, libraryUrl } = require('../package.json');
 const { toPng, toPdf } = require('./exporter');
 
-const META = {
+// Назви посад може змінити пакет правил, тож список складається щоразу
+const meta = () => ({
   positions: Object.entries(POS).map(([k, p]) => ({ k, title: p.title })), ministries: Object.entries(MINISTRIES).map(([k, m]) => ({ k, nick: m.nick, name: m.name })),
   sides: SIDES, kinds: KINDS, status: STATUS, from: FROM, pstatus: PSTATUS, pterm: PTERM,
-};
+});
 
 const passport = (raw) => {
   const v = normPassport(raw);
@@ -39,7 +44,7 @@ const box = {
 };
 const TMP = path.join(os.tmpdir(), 'ng-femida');
 
-function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init) }) {
+function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', lastError = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init), rulesKey }) {
   // Файли для друку й перетягування з минулого запуску
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ще відкриті в іншій програмі */ }
   const targets = new Targets(store, box);
@@ -48,6 +53,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const library = createLibrary({
     url: libraryUrl, request, session: { get: () => (store.data.library ? box.open(store.data.library) : ''), set: (v) => { store.data.library = v ? box.lock(v) : ''; store.save(); } },
   });
+  const rules = createRules({ store, url: libraryUrl, request, ...(rulesKey === undefined ? {} : { key: rulesKey }) });
+  rules.load();
   // Канал, щойно обраний на сторінці Discord: адреса чекає тут, поки людина не збереже місце
   let linked = null;
   const court = new Court(store);
@@ -88,7 +95,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const scheduler = new Scheduler(store, { send: (job) => deliver({ ...job, id: job.doc }), notify, changed });
 
   // ---------- бібліотека ----------
-  const onShelf = (row) => describe(row, { side: settings().side, ...settings().profiles[settings().side] });
+  const post = () => ({ side: settings().side, ...settings().profiles[settings().side] });
+  const onShelf = (row) => describe(row, post());
   const favOf = (id) => store.list('favs').find((f) => f.ref === id);
   /** Зразок із сервера або з обраного: лише відомі поля, без чужого. */
   const getSample = async (id) => {
@@ -100,20 +108,90 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     must(clear, 'Зразок пошкоджено.');
     return { ...full, payload: clear };
   };
+  const SORT = { top: 'popular', new: 'new', useful: 'useful' };
+  const byName = (a, b) => a[1].localeCompare(b[1], 'uk');
+  /**
+   * Сторінка бібліотеки. Вид, форму, час, текст і порядок відбирає сервер; орган — теж, через перелік видів, які той видає.
+   * Точна відповідність (форми чистого бланка, дозволені посаді) перевіряється тут, на отриманій сторінці.
+   */
+  const libraryPage = async ({ after = '', q = '', who = '', form = '', type = '', days = '', sort = 'top' } = {}) => {
+    const offered = offer(who, post());
+    // Форма чи вид, яких цей орган не видає, скидаються
+    const forms = [...new Map(offered.flatMap((x) => x.forms.map((f) => [f.label, f.form])))].sort(byName);
+    if (!forms.some(([k]) => k === form)) form = '';
+    const kinds = offered.filter((x) => !form || x.forms.some((f) => f.label === form));
+    if (!kinds.some((x) => x.type === type)) type = '';
+    const types = type ? [type] : who ? kinds.map((x) => x.type) : [];
+    const options = { forms, types: kinds.map((x) => [x.type, x.typeName]).sort(byName) };
+    const filters = { form, type, sort: SORT[sort] ? sort : 'top' };
+    if (who && !types.length) return { items: [], next: '', options, filters };
+    const query = { sort: SORT[sort] ?? 'popular', limit: '60' };
+    if (after) query.after = String(after);
+    if (String(q).trim()) query.q = clean(q, 100);
+    if (types.length) query.type = types.join(',');
+    if (form) query.label = form;
+    if (Number(days) > 0) query.since = String(Date.now() - Number(days) * 864e5);
+    // Сторінка, де після точного відбору нічого не лишилося, не показується порожньою: беремо наступну, до 5 поспіль
+    let items = [];
+    let next = '';
+    for (let pages = 0; pages < 5 && !items.length && (pages === 0 || next); pages += 1) {
+      if (next) query.after = next;
+      const r = await library.list(query);
+      next = typeof r.next === 'string' ? r.next : '';
+      items = r.items.map(onShelf).filter((x) => x && (!who || (who === 'mine' ? x.mine : x.sides.includes(who)))).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) }));
+    }
+    return { items, next, options, filters };
+  };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [
     ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
+  // Помилка для звіту: без імен, пошти, посилань і шляхів
+  const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
+  const problemInfo = () => ({
+    version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}`, error: scrubError(lastError()),
+  });
+
+  // ---------- кадровий реєстр і таблиці ----------
+  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now() });
+  const TABLES = {
+    journal: () => ({
+      name: 'Журнал', head: ['Номер', 'Дата', 'Вид документа', 'Назва', 'Підписав', 'Стан', 'Код перевірки', 'Строк', 'Анулювання'],
+      rows: sideRows('docs').sort((a, b) => b.publishedAt - a.publishedAt).map((d) => [
+        d.regNo, when(d.publishedAt), BY_KEY[d.type]?.title ?? '', d.title, d.signerName, d.status === 'annulled' ? 'анульовано' : 'чинний', d.verify ?? '',
+        d.due ? `${d.done ? 'виконано' : 'до'} ${when(d.due)}` : '', d.annul ? `${d.annul.docNo}: ${d.annul.reason}` : '',
+      ]),
+    }),
+    registry: () => ({
+      name: 'Кадри', head: ['Ім’я та прізвище', 'Паспорт', 'Посада', 'Стан', 'Чинні догани', 'Бали стягнень', 'Звільнено документом', 'Подій', 'Остання подія', 'Зауваження аудиту'],
+      rows: staff().rows.map((r) => [r.name, r.passport, r.position, stateText(r), r.reprimands.map((x) => x.regNo).join(', '), String(r.points).replace('.', ','), r.dismissedBy ?? '', r.events, when(r.last), r.issues]),
+    }),
+    cases: () => {
+      const docNo = (c) => (c.docs ?? []).map((id) => store.get('docs', id)?.regNo).filter(Boolean).join(', ');
+      if (settings().side === 'ogp') {
+        return {
+          name: 'Справи прокуратури', head: ['Номер', 'Назва', 'Від кого', 'Прийнято', 'Стан', 'Документи'],
+          rows: store.list('pcases').slice().sort((a, b) => b.createdAt - a.createdAt).map((c) => [c.no, c.title, c.from, when(c.receivedAt), PSTATUS[c.status] ?? '', docNo(c)]),
+        };
+      }
+      return {
+        name: 'Судові справи', head: ['Номер', 'Назва', 'Вид', 'Стан', 'Позивач / обвинувач', 'Відповідач / обвинувачений', 'Засідання', 'Суддя', 'Документи'],
+        rows: store.list('cases').slice().sort((a, b) => b.createdAt - a.createdAt).map((c) => [
+          c.no ?? '', c.title, KINDS[c.kind] ?? '', STATUS[c.status] ?? '', c.plaintiff?.name ?? '', c.defendant?.name ?? '', c.hearing?.at ? when(c.hearing.at) : '', c.judgeName ?? '', docNo(c),
+        ]),
+      };
+    },
+  };
 
   const actions = {
     state() {
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: META, version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
+        meta: meta(), rules: rules.info(), version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
         settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
-        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
+        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
       };
     },
 
@@ -139,6 +217,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       settings().profiles[side][kind] = image ? store.asset(image) : null;
       store.save();
     },
+    /** «Повернути вбудовані»: пакет правил не діє, доки не прийде новіший. */
+    rulesBuiltin: () => rules.builtin(),
     saveSettings({ phrase, verify }) {
       Object.assign(settings(), { phrase: clean(phrase, 120), verify: Boolean(verify) });
       store.save();
@@ -198,7 +278,29 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     saveTemplate: ({ type, layout }) => docs.saveTemplate(type, layout),
     renumber: ({ id, regNo, force }) => docs.renumber(id, regNo, force === true),
     saveNumbering: ({ rows }) => docs.saveNumbering(rows),
+    numberingIssues: () => docs.numberingIssues(),
+    /** Пошук у журналі: id документів, у яких є текст q (вид type — за бажанням). */
+    searchDocs: ({ q, type }) => docs.search(q, type),
     setDone: ({ id, done }) => docs.setDone(id, done),
+
+    // ---------- кадровий реєстр ----------
+    registry() { const { rows, audit } = staff(); return { people: rows, audit }; },
+    registryPerson({ key }) {
+      const p = staff().persons.get(String(key ?? ''));
+      must(p, 'Цієї людини в кадровому реєстрі немає.');
+      return p;
+    },
+    /** Таблиця для Excel у папку з документами: what = journal | registry | cases. */
+    exportCsv({ what }) {
+      must(TABLES[what], 'Невідома таблиця.');
+      const { name, head, rows } = TABLES[what]();
+      const file = path.join(exportDir(), fileName(`${name} — ${SIDES[settings().side]?.name ?? ''} ${day(now())}`) + '.csv');
+      try { fs.writeFileSync(file, toCsv(head, rows)); } catch (e) {
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) fail('Файл відкритий в іншій програмі. Закрийте його в Excel і спробуйте ще раз.');
+        throw e;
+      }
+      return { file, count: rows.length };
+    },
 
     // ---------- файли ----------
     async savePng({ id }) {
@@ -291,16 +393,20 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     dragItem: ({ id }) => drag.get(id),
 
     // ---------- бібліотека зразків ----------
-    /** Усі зразки; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
-    async library() {
+    /** Обране й перша сторінка зразків за фільтрами; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
+    async library(filters) {
       const favs = store.list('favs').map(({ ref, type, label, title, note, author, at, taken }) => onShelf({ id: ref, type, label, title, note, author, at, taken, fav: true })).filter(Boolean);
-      const base = { favs, items: [], error: '', signedIn: library.signedIn() };
+      const base = { favs, items: [], next: '', options: { forms: [], types: [] }, filters: {}, error: '', signedIn: library.signedIn() };
       try {
-        return { ...base, items: (await library.list()).items.map(onShelf).filter(Boolean).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) })) };
+        return { ...base, ...(await libraryPage(filters)) };
       } catch (e) {
         return { ...base, error: e.message };
       }
     },
+    /** Наступна сторінка (after) або та сама перша за новими фільтрами. */
+    libraryPage: (filters) => libraryPage(filters),
+    /** «Корисно»: { on, useful } */
+    voteSample: ({ id, on }) => library.vote(String(id), on === true),
     async sample({ id }) {
       const { payload, ...row } = await getSample(String(id));
       const options = optionsOf(payload);
@@ -363,10 +469,11 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     libraryDecide: ({ id, action, who }) => library.decide({ id, action, who }),
 
     // ---------- резервна копія ----------
+    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли. */
     async backup() {
       const r = await dialog.showSaveDialog(window(), { title: 'Резервна копія', defaultPath: path.join(exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }] });
       if (r.canceled) return null;
-      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.data, library: '', jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
+      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
       return { file: r.filePath };
     },
     async restore() {
@@ -374,12 +481,24 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       if (r.canceled) return false;
       let raw = null;
       try { raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { /* пояснення дасть перевірка */ }
+      // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
+      const keep = { ...store.data.rules };
       store.replace(raw);
+      store.data.rules = keep;
+      store.save();
+      rules.load();
       changed();
       return true;
     },
+
+    // ---------- звіт про проблему ----------
+    /** Що піде разом із текстом людини: версія, система й остання помилка без імен, посилань і шляхів. Тексти документів не надсилаються. */
+    problemInfo,
+    /** Розробникові в Telegram через сервер бібліотеки; сервер недоступний — форма на GitHub з тим самим. */
+    // error — та помилка, яку показало вікно, коли відкрилося (а не та, що сталася після): надсилається рівно показане, ще раз очищене
+    reportProblem: ({ text, contact, error }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: { ...problemInfo(), error: scrubError(error) }, text, contact }),
   };
-  return { actions, scheduler };
+  return { actions, scheduler, rules };
 }
 
 module.exports = { createApi };

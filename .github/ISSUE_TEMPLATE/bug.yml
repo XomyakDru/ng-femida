@@ -1,0 +1,40 @@
+name: Проблема
+description: Щось не працює або працює не так
+body:
+  - type: markdown
+    attributes:
+      value: Не вставляйте сюди тексти документів, імена, паспорти й адреси вебхуків.
+  - type: input
+    id: version
+    attributes:
+      label: Версія застосунку
+      description: Унизу сторінки «Налаштування».
+      placeholder: '1.1.1'
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Система
+      placeholder: Windows 10.0.22631 x64
+  - type: textarea
+    id: error
+    attributes:
+      label: Повідомлення про помилку
+      description: Якщо застосунок щось написав, скопіюйте сюди.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Що ви робили
+      description: Крок за кроком, щоб проблему можна було повторити.
+      placeholder: |
+        1. Відкрив «Журнал»
+        2. Натиснув …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Чого очікували
+    validations:
+      required: true

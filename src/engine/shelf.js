@@ -21,7 +21,7 @@ function docsAs({ side, position, ministry }) {
 
 let shelf = null;
 /** Вид документа → посади, які його видають; kinds — форми чистого бланка, дозволені посаді. */
-function posts(type) {
+function all() {
   if (!shelf) {
     shelf = new Map();
     for (const [side, { positions }] of Object.entries(SIDES)) {
@@ -36,7 +36,23 @@ function posts(type) {
       }
     }
   }
-  return shelf.get(type) ?? [];
+  return shelf;
+}
+const posts = (type) => all().get(type) ?? [];
+const same = (p, me) => p.side === me.side && p.position === me.position && (p.ministry ?? null) === (me.ministry ?? null);
+/** who: '' — усі, 'mine' — посада me, інакше ключ органу. */
+const fits = (who, me) => (p) => !who || (who === 'mine' ? same(p, me) : p.side === who);
+
+/** Що видає орган чи посада: вид і його форми. Для фільтрів, коли зразки приходять сторінками. */
+function offer(who, me) {
+  const out = [];
+  for (const [type, list] of all()) {
+    const fit = list.filter(fits(who, me));
+    if (!fit.length) continue;
+    const labels = fit.some((p) => !p.kinds) ? [BY_KEY[type].index] : [...new Set(fit.flatMap((p) => p.kinds))];
+    out.push({ type, typeName: BY_KEY[type].title, forms: labels.map((label) => ({ label, form: FORMS[label] ?? label })) });
+  }
+  return out;
 }
 
 /** Підпис зразка для списку; null — застосунок такого виду не знає. me: { side, position, ministry } */
@@ -46,8 +62,8 @@ function describe(row, me) {
   const label = FORMS[row.label] ? row.label : BY_KEY[row.type].index;
   return {
     ...row, label, form: FORMS[label] ?? label, typeName: BY_KEY[row.type].title, sides: [...new Set(fit.map((p) => p.side))], post: fit[0],
-    who: [...new Set(fit.map((p) => posTitle(p.position)))], mine: fit.some((p) => p.side === me.side && p.position === me.position && (p.ministry ?? null) === (me.ministry ?? null)),
+    who: [...new Set(fit.map((p) => posTitle(p.position)))], mine: fit.some((p) => same(p, me)),
   };
 }
 
-module.exports = { describe, docsAs, FORMS };
+module.exports = { describe, docsAs, offer, FORMS };

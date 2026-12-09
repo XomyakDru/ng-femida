@@ -66,11 +66,26 @@
     const s = UI.state;
     const groups = [...new Set(s.catalogue.map((t) => t.groupName))];
     root.innerHTML = `${head('Новий документ', 'Оберіть вид: бланк з’явиться одразу й оновлюватиметься, поки ви заповнюєте форму.')}
+      ${todayBlock(s.today)}
       ${s.drafts.length ? `<div class="group"><h2>Чернетки</h2></div><div class="list">${s.drafts.map((d) => `<div class="entry"><div class="t"><b>${esc(d.title)}</b><small>${esc(draftHint(d))}змінено ${esc(dt(d.updatedAt))}</small></div><button class="btn sm" data-draft="${esc(d.id)}">Продовжити</button><button class="btn sm ghost" data-drop="${esc(d.id)}" title="Видалити чернетку" aria-label="Видалити чернетку">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
       ${groups.map((g) => `<div class="group"><h2>${esc(g)}</h2></div><div class="tiles">${s.catalogue.filter((t) => t.groupName === g).map((t) => `<button class="card tile" data-type="${esc(t.key)}"><span class="chip">${esc(t.index)}</span><b>${esc(t.title)}</b><small>${esc(t.law)}</small></button>`).join('')}</div>`).join('')}`;
     for (const b of $$('[data-type]', root)) b.onclick = () => UI.go('edit', { type: b.dataset.type });
     for (const b of $$('[data-draft]', root)) b.onclick = () => { const d = s.drafts.find((x) => x.id === b.dataset.draft); UI.go('edit', { type: d.type, input: d.input, options: d.options, draftId: d.id }); };
     for (const b of $$('[data-drop]', root)) b.onclick = () => drop('drafts', b.dataset.drop, 'Видалити чернетку?', 'Набране в ній зникне.');
+    wireToday(root, s.today);
+  };
+  // «Сьогодні»: строки, що минули або спливають протягом доби. Порожній блок не показується
+  const TODAY_MAX = 8;
+  const todayBlock = (rows = []) => (rows.length ? `<div class="group"><h2>Сьогодні</h2></div><div class="list today">${rows.slice(0, TODAY_MAX).map((r, i) => `<button class="entry" data-today="${i}"><span class="no">${esc(r.no || '—')}</span><span class="t"><b>${esc(r.title)}</b><small>${esc(r.what)}</small></span><span class="chip ${r.late ? 'bad' : 'warn'}">${r.late ? 'строк минув ' : r.event ? '' : 'до '}${esc(dt(r.at))}</span></button>`).join('')}</div>${rows.length > TODAY_MAX ? `<p class="small muted today-more">І ще ${rows.length - TODAY_MAX}: дивіться журнал і справи.</p>` : ''}` : '');
+  const wireToday = (root, rows = []) => {
+    for (const b of $$('[data-today]', root)) {
+      b.onclick = async () => {
+        const r = rows[Number(b.dataset.today)];
+        if (r.kind === 'doc') { UI.go('doc', { id: r.id }); return; }
+        const c = (r.kind === 'pcase' ? UI.state.pcases : UI.state.cases).find((x) => x.id === r.id);
+        if (c && (await (r.kind === 'pcase' ? UI.pcaseModal : UI.caseModal)(c))) { await UI.refresh(); UI.redraw(); }
+      };
+    }
   };
   const draftHint = (d) => {
     const f = d.input ?? {};
@@ -98,17 +113,34 @@
       return;
     }
     const types = [...new Map(docs.map((d) => [d.type, d.typeName])).entries()];
-    root.innerHTML = `${head('Журнал', `Підписаних документів: ${docs.length}`)}<div class="tools"><input type="search" placeholder="Номер, назва або код перевірки" aria-label="Пошук"><select aria-label="Вид документа">${UI.opts(types, '', 'Усі види')}</select></div><div class="list"></div>`;
+    root.innerHTML = `${head('Журнал', `Підписаних документів: ${docs.length}`)}<div class="tools"><input type="search" placeholder="Номер, назва, текст або ім’я" aria-label="Пошук"><select aria-label="Вид документа">${UI.opts(types, '', 'Усі види')}</select></div><div class="list"></div>`;
     const [q, sel, box] = [$('input', root), $('select', root), $('.list', root)];
+    let found = null;
+    let seq = 0;
+    let timer = 0;
     const draw = () => {
-      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && hasText(q.value, d.regNo, d.title, d.verify, d.signerName));
+      const rows = docs.filter((d) => (!sel.value || d.type === sel.value) && (!found || found.has(d.id)));
       box.innerHTML = rows.slice(0, 300).map((d) => `<button class="entry" data-id="${esc(d.id)}"><span class="no">${esc(d.regNo)}</span><span class="t"><b>${esc(d.title || d.typeName)}</b><small>${esc(dt(d.publishedAt))} · ${esc(d.signerName)}</small></span>${dueChip(d)}${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : ''}</button>`).join('')
         || empty('Нічого не знайдено', 'Змініть пошук або вид документа.');
       for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('doc', { id: b.dataset.id });
     };
-    q.oninput = draw;
-    sel.onchange = draw;
+    // Без пошуку — увесь список одразу; з пошуком текст шукає основний процес, коли людина зупинилася
+    const find = (pause) => {
+      clearTimeout(timer);
+      const n = (seq += 1);
+      if (!q.value.trim()) { found = null; draw(); return; }
+      timer = setTimeout(async () => {
+        const r = await UI.ask('searchDocs', { q: q.value, type: sel.value });
+        if (n !== seq || !root.isConnected) return;
+        found = new Set(r.ok ? r.value : []);
+        draw();
+      }, pause);
+    };
+    q.oninput = () => find(200);
+    sel.onchange = () => find(0);
     draw();
+    $('.head', root).insertAdjacentHTML('beforeend', UI.csvButton());
+    UI.wireCsv(root, 'journal');
   };
 
   // ───────── документ ─────────
@@ -199,9 +231,10 @@
     const rows = (ogp ? UI.state.pcases : UI.state.cases).slice().sort((a, b) => b.createdAt - a.createdAt);
     const add = `<button class="btn pri" data-new>${UI.icon('plus')}Нова справа</button>`;
     const modal = ogp ? UI.pcaseModal : UI.caseModal;
-    root.innerHTML = `${head(ogp ? 'Справи прокуратури' : 'Судові справи', ogp ? 'Матеріали від силових структур. На рішення — 48 годин від прийняття.' : 'Ухвали, вироки й рішення беруть зі справи номер, сторони та засідання.', rows.length ? add : '')}
+    root.innerHTML = `${head(ogp ? 'Справи прокуратури' : 'Судові справи', ogp ? 'Матеріали від силових структур. На рішення — 48 годин від прийняття.' : 'Ухвали, вироки й рішення беруть зі справи номер, сторони та засідання.', rows.length ? `${UI.csvButton()}${add}` : '')}
       ${rows.length ? '<div class="tools"><input type="search" placeholder="Номер, назва або сторона" aria-label="Пошук"></div><div class="list"></div>' : empty('Справ ще немає', ogp ? 'Додайте справу, щоб стежити за строком і прив’язувати до неї документи.' : 'Додайте справу — і її можна буде обрати в ухвалі, вироку чи рішенні.', add)}`;
     $('[data-new]', root).onclick = async () => { if (await modal()) { await UI.refresh(); UI.redraw(); } };
+    UI.wireCsv(root, 'cases');
     const box = $('.list', root);
     if (!box) return;
     const q = $('input', root);
@@ -309,8 +342,10 @@
   };
 
   // ───────── налаштування ─────────
+  // Перевірка журналу: лише коли є що сказати
+  const numWarn = (rows = []) => (rows.length ? `<div class="numwarn" data-numwarn><b>Перевірте нумерацію в журналі</b><ul>${rows.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>` : '');
   Pages.settings = (root) => {
-    const { settings, version } = UI.state;
+    const { settings, version, rules = {} } = UI.state;
     root.innerHTML = `${head('Налаштування')}<div class="two">
       <form class="card" data-me><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
       <div><form class="card" data-set style="margin-bottom:16px"><h2>Бланк</h2><p>Де оприлюднюються документи. Ця фраза стоїть унизу бланка й у тексті судових рішень.</p>
@@ -319,8 +354,9 @@
       <section class="card" style="margin-bottom:16px"><h2>Папка для PNG і PDF</h2><p style="overflow-wrap:anywhere">${esc(settings.exportDir)}</p><div class="row"><button class="btn" data-a="dir">Змінити</button><button class="btn ghost" data-a="open">Відкрити</button></div></section>
       <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
-        <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div><button class="btn pri">Зберегти нумерацію</button></form>
-      <p class="small muted" style="margin-top:22px">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</p>`;
+        <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
+      <div class="row" style="margin-top:22px" data-rules><span class="small muted grow" title="${esc(rules.notes || 'Назви посад, видів документів і посилання на закони, які оновлює власник застосунку без нового випуску')}">Правила: ${rules.id ? `пакет ${esc(rules.id)} від ${esc(dt(rules.at))}` : 'вбудовані'}</span>${rules.id ? '<button class="btn sm ghost" data-a="builtin" title="Назви й посилання стануть такими, як у цій версії застосунку, доки не вийде новіший пакет">Повернути вбудовані</button>' : ''}</div>
+      <div class="row" style="margin-top:8px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Опишіть, що сталося, — повідомлення отримає розробник. Документи, імена й шляхи до файлів не надсилаються.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);
     for (const row of nums) {
@@ -333,6 +369,32 @@
     $('[data-me]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveProfile', { side: settings.side, ...UI.read(e.target) })); };
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
     const acts = {
+      report: async () => {
+        const info = await UI.call('problemInfo');
+        if (!info) return;
+        let r;
+        const sent = await UI.modal({
+          title: 'Повідомити про проблему', ok: 'Надіслати', html: `<label class="f"><span class="l">Що сталося? <span class="req">*</span></span><textarea name="text" rows="6" maxlength="2000" placeholder="Що ви робили і що пішло не так"></textarea></label>
+            <label class="f"><span class="l">Як з вами зв’язатися (Discord чи Telegram)</span><input name="contact" maxlength="100" placeholder="Необов’язково"></label>
+            <div class="small muted" data-sends><b>Разом із вашим текстом буде надіслано лише це:</b><ul class="sends"><li>версія: Феміда NG ${esc(info.version)}</li><li>система: ${esc(info.os)}</li><li>остання помилка: ${info.error ? `<span class="raw">${esc(info.error)}</span>` : 'немає'}</li></ul>
+            Повідомлення отримає розробник у Telegram через сервер бібліотеки. Документи, імена, посилання й шляхи до файлів не надсилаються.</div>`,
+          onOk: async (b) => {
+            const text = $('[name=text]', b);
+            if (text.value.replace(/\s/g, '').length < 5) { UI.toast('Опишіть, що сталося: від 5 знаків.', { bad: true }); text.focus(); return false; }
+            r = await UI.call('reportProblem', { text: text.value, contact: $('[name=contact]', b).value, error: info.error });
+            return r !== undefined;
+          },
+        });
+        if (!sent) return;
+        UI.toast(r.sent ? 'Дякуємо! Повідомлення надіслано.' : 'Сервер звітів зараз недоступний, тож відкрилася форма на GitHub з вашим текстом. Надішліть її там.');
+      },
+      builtin: async () => {
+        if (!(await UI.confirm('Повернути вбудовані правила?', 'Назви посад, видів документів і посилання на закони стануть такими, як у цій версії застосунку. Наступний новий пакет знову діятиме сам.', 'Повернути'))) return;
+        if ((await UI.call('rulesBuiltin')) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast('Діють вбудовані правила.');
+      },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
       backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
       restore: async () => {

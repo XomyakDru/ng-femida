@@ -227,4 +227,4 @@ const PERSONNEL = [
   }),
 ];
 
-module.exports = { PERSONNEL };
+module.exports = { PERSONNEL, HIRE, postName };

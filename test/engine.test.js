@@ -15,6 +15,7 @@ const { createSender, batches } = require('../src/sender');
 const { createLogin } = require('../src/discord');
 const { Scheduler } = require('../src/scheduler');
 const { cleanLayout, templateOf } = require('../src/engine/layout');
+const { scrub, scrubText } = require('../src/engine/util');
 
 Date.now = () => NOW;
 
@@ -183,6 +184,48 @@ test('фраза про оприлюднення змінюється в тек�
   assert.match(docs.sign({ type: 'ukh', input }).body.at(-1), /оприлюднення \(ст/);
 });
 
+test('журнал: пошук по тексту документа', () => {
+  const { docs } = setup('judge');
+  docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c1', descr: 'а', motive: 'б' }, options: { override: { on: true, head1: 'ДОВІДКА', head2: 'Особлива', title: 'Своя назва', signerTitle: '', body: 'Перший абзац про **Петра Умовного**\n\nДругий абзац' } } });
+  const [row] = docs.list();
+  assert.equal(row.text, undefined, 'у списку журналу тексту немає');
+  for (const part of ['Своя назва', 'ДОВІДКА', 'особлива', 'про Петра Умовного', 'ДРУГИЙ абзац', row.regNo, row.verify, 'Тест']) assert.deepEqual(docs.search(` ${part} `), [row.id], part);
+  assert.deepEqual(docs.search('**Петра'), [], 'розмітки «**» в пошуку немає');
+  assert.deepEqual(docs.search('Своя назва', 'ukh'), [row.id]);
+  assert.deepEqual(docs.search('Своя назва', 'post'), []);
+  // Змінився документ — змінився й пошук
+  docs.store.get('docs', row.id).body = ['Новий текст'];
+  assert.deepEqual(docs.search('Другий абзац'), []);
+  assert.deepEqual(docs.search('новий текст'), [row.id]);
+});
+
+test('звіт про проблему: без посилань і шляхів, до 300 знаків', () => {
+  assert.equal(scrub("Не вдалося виконати дію: ENOENT: no such file, open 'C:\\Users\\Іван Петренко\\Феміда NG\\НАК-001.png'"), 'Не вдалося виконати дію: ENOENT: no such file, open …');
+  assert.equal(scrub('Помилка C:\\Users\\Іван\\a.png'), 'Помилка …');
+  assert.equal(scrub('Не прийняв https://discord.com/api/webhooks/1/abc і www.site.test/x'), 'Не прийняв … і …');
+  assert.equal(scrub('EACCES /home/user/.config/femida.json і \\\\server\\share'), 'EACCES … і …');
+  assert.equal(scrub('Строк за ч. 1/2 ст. 5 минув.'), 'Строк за ч. 1/2 ст. 5 минув.');
+  assert.equal(scrub('я'.repeat(400)).length, 300);
+  assert.equal(scrub(undefined), '');
+  // Пошта й довгі цитати (текст документа, відповідь сервера) не потрапляють у звіт; короткі лапки лишаються
+  assert.equal(scrub('Не надіслано на ivan.petrenko+ng@mail.example.com'), 'Не надіслано на …');
+  assert.equal(scrub('Сервер відповів: "Користувач Іван Петренко не має доступу до каналу"'), 'Сервер відповів: «…»');
+  assert.equal(scrub('Анулювати документ «Про призначення Петра Умовного міністром» не можна'), 'Анулювати документ «…» не можна');
+  assert.equal(scrub('Поле «Номер» порожнє, "ПРП" теж'), 'Поле «Номер» порожнє, "ПРП" теж');
+});
+
+test('звіт про проблему: текст людини — рядки лишаються, посилань, шляхів і ключів немає, до 2000 знаків', () => {
+  assert.equal(scrubText('Не надсилає в канал.\r\n\r\n\r\n\r\nВебхук https://discord.com/api/webhooks/123/abc-DEF_ghi\nабо discord.com/api/webhooks/1/x'), 'Не надсилає в канал.\n\nВебхук …\nабо …');
+  // Шлях Windows може мати пробіли, тож прибирається до кінця рядка
+  assert.equal(scrubText('Шлях C:\\Users\\Іван Петренко\\a.png\nі /home/ivan/femida.json'), 'Шлях …\nі …');
+  assert.equal(scrubText(`ключ ${'A'.repeat(50)} і webhooks/9/${'b'.repeat(20)}`), 'ключ … і …');
+  assert.equal(scrubText(`токен ${'a'.repeat(26)}.${'b'.repeat(6)}.${'c'.repeat(27)} кінець`), 'токен … кінець');
+  assert.equal(scrubText('Строк за ч. 1/2 ст. 5 минув.   Далі'), 'Строк за ч. 1/2 ст. 5 минув. Далі');
+  assert.equal(scrubText('я'.repeat(2500)).length, 2000);
+  assert.equal(scrubText(null), '');
+  assert.equal(scrubText('Пишіть на ivan@mail.example.com або в Telegram @ivan'), 'Пишіть на … або в Telegram @ivan');
+});
+
 test('ручна правка тексту', () => {
   const { docs } = setup('judge');
   const input = { kind: 'close', case: 'c1', descr: 'а', motive: 'б' };
@@ -212,6 +255,131 @@ test('файл даних: перезапуск, пошкодження, рез�
   fs.writeFileSync(file, 'x'); fs.writeFileSync(`${file}.bak`, 'y');
   assert.equal(new Store(file).list('docs').length, 0);
   assert.equal(fs.readdirSync(path.dirname(file)).filter((x) => x.includes('.broken-')).length, 2);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('зображення: окремі файли, перехід зі старого формату, резервна копія', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file = path.join(dir, 'femida.json');
+  const assetsDir = path.join(dir, 'assets');
+  const url = (type, text) => `data:image/${type};base64,${Buffer.from(text).toString('base64')}`;
+  const pen = url('png', 'підпис'), seal = url('jpeg', 'печатка'), mark = url('webp', 'штамп');
+  const key = (u) => require('crypto').createHash('sha256').update(u).digest('hex').slice(0, 16);
+  const json = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const inline = (raw) => Object.values(raw.assets).filter((v) => v.startsWith('data:')).length;
+
+  // Старий формат: зображення всередині JSON, і .bak теж старий
+  const old = new Store(); // лише в пам’яті
+  const side = 'court';
+  old.data.settings.side = side;
+  Object.assign(old.data.settings.profiles[side], { signature: key(pen), seal: key(seal) });
+  old.data.stamps.push({ id: 's1', name: 'Штамп', asset: key(mark) });
+  const legacy = { ...old.data, assets: { [key(pen)]: pen, [key(seal)]: seal, [key(mark)]: mark } };
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  fs.writeFileSync(`${file}.bak`, JSON.stringify(legacy));
+
+  const a = new Store(file);
+  assert.equal(a.image(key(pen)), pen);
+  assert.equal(a.image(key(seal)), seal);
+  assert.equal(a.image('немає'), null);
+  assert.equal(a.image(null), null);
+  // Файли вже на диску, а JSON ще старий — збій тут нічого не губить
+  assert.deepEqual(fs.readdirSync(assetsDir).sort(), [`${key(seal)}.jpg`, `${key(pen)}.png`, `${key(mark)}.webp`].sort());
+  assert.deepEqual(fs.readFileSync(path.join(assetsDir, `${key(seal)}.jpg`)), Buffer.from('печатка'));
+  assert.equal(inline(json()), 3);
+  a.save();
+  assert.deepEqual(json().assets, { [key(pen)]: 'png', [key(seal)]: 'jpeg', [key(mark)]: 'webp' });
+  // Попередня версія лишається в .bak — у старому форматі, і вона відкривається
+  assert.equal(inline(JSON.parse(fs.readFileSync(`${file}.bak`, 'utf8'))), 3);
+  fs.writeFileSync(file, '{');
+  const r = new Store(file);
+  assert.ok(r.restored);
+  assert.equal(r.image(key(seal)), seal);
+  r.save();
+  assert.equal(inline(json()), 0);
+
+  // Перезапуск: зображення читаються з файлів
+  const b = new Store(file);
+  assert.equal(b.image(key(pen)), pen);
+  assert.equal(b.image(key(mark)), mark);
+  assert.equal(b.data.assets[key(pen)], 'png');
+
+  // Нове зображення: файл одразу, JSON — лише ключ
+  const extra = url('png', 'новий підпис');
+  const id = b.asset(extra);
+  assert.equal(id, key(extra));
+  assert.ok(fs.existsSync(path.join(assetsDir, `${id}.png`)));
+  assert.equal(b.asset(extra), id);
+  b.save();
+  assert.equal(json().assets[id], 'png');
+  assert.ok(fs.statSync(file).size < 2000, 'JSON без вбудованих зображень');
+
+  // Резервна копія — один файл у старому форматі; відновлення в іншому місці розкладає зображення у файли
+  const backup = JSON.parse(JSON.stringify(b.full()));
+  assert.equal(backup.assets[id], extra);
+  assert.equal(inline(backup), 4);
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file2 = path.join(dir2, 'femida.json');
+  const c = new Store(file2);
+  c.replace(backup);
+  assert.equal(c.image(id), extra);
+  assert.equal(fs.readdirSync(path.join(dir2, 'assets')).length, 4);
+  assert.equal(inline(JSON.parse(fs.readFileSync(file2, 'utf8'))), 0);
+  assert.equal(new Store(file2).image(key(seal)), seal);
+  // У пам’яті (тести) теж працює
+  const mem = new Store();
+  mem.replace(backup);
+  assert.equal(mem.image(key(mark)), mark);
+  assert.deepEqual(mem.full().assets, backup.assets);
+
+  // Файлів немає — дані відкриваються, зображень просто немає
+  fs.rmSync(assetsDir, { recursive: true });
+  const d = new Store(file);
+  assert.equal(d.list('stamps').length, 1);
+  assert.equal(d.image(key(pen)), null);
+  assert.deepEqual(d.full().assets, {});
+  d.save();
+  assert.equal(json().assets[key(pen)], 'png', 'ключ лишається: файл можна повернути');
+  // Ключ загубила старіша версія, а файл є — зображення знаходиться
+  fs.mkdirSync(assetsDir);
+  fs.writeFileSync(path.join(assetsDir, `${key(mark)}.webp`), 'штамп');
+  const e = new Store(file);
+  delete e.data.assets[key(mark)];
+  assert.equal(e.image(key(mark)), mark);
+  assert.equal(e.image('../femida'), null);
+  // Файл є, але прочитати не вдалося (тут — тека замість файлу): null не запам’ятовується, копія не робиться без нього
+  const f = new Store(file);
+  fs.mkdirSync(path.join(assetsDir, `${key(pen)}.png`));
+  assert.equal(f.image(key(pen)), null);
+  assert.throws(() => f.full(), /Не вдалося прочитати зображення .*спробуйте ще раз/);
+  fs.rmdirSync(path.join(assetsDir, `${key(pen)}.png`));
+  fs.writeFileSync(path.join(assetsDir, `${key(pen)}.png`), 'підпис');
+  assert.equal(f.image(key(pen)), pen, 'наступна спроба читає файл');
+  assert.equal(f.full().assets[key(pen)], pen);
+  // Чужі ключі й види відкидаються
+  e.replace({ ...e.data, assets: { '../x': 'png', [key(pen)]: 'gif', [key(seal)]: 'jpeg' } });
+  assert.deepEqual(Object.keys(e.data.assets), [key(seal)]);
+  fs.rmSync(dir, { recursive: true });
+  fs.rmSync(dir2, { recursive: true });
+});
+
+test('зображення: невдалий запис файлу лишає зображення в JSON', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-'));
+  const file = path.join(dir, 'femida.json');
+  // На місці теки assets — файл: записати зображення неможливо
+  fs.writeFileSync(path.join(dir, 'assets'), '');
+  const s = new Store(file);
+  const pen = `data:image/png;base64,${Buffer.from('підпис').toString('base64')}`;
+  const id = s.asset(pen);
+  s.save();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).assets[id], pen);
+  assert.equal(new Store(file).image(id), pen);
+  // Тека з’явилася — наступний запис переносить зображення у файл
+  fs.rmSync(path.join(dir, 'assets'));
+  const t = new Store(file);
+  t.save();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).assets[id], 'png');
+  assert.equal(new Store(file).image(id), pen);
   fs.rmSync(dir, { recursive: true });
 });
 
@@ -394,4 +562,95 @@ test('вхід через Discord: вибір каналу, чужа відпо�
   await assert.rejects(login(), /скасовано/);
   await first;
   await assert.rejects(createLogin({ clientId: '', request }).channel(), /вимкнено/);
+});
+
+test('перевірка нумерації: пропуски, повтори, номери понад «Наступний»', () => {
+  const { store, docs } = setup('pros');
+  const sign = (regNo) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options: regNo ? { regNo } : {}, force: true });
+  assert.deepEqual(docs.numberingIssues(), []);
+  sign(); sign(); sign();
+  assert.deepEqual(docs.numberingIssues(), []);
+  const five = sign('ПРП-005');
+  sign('ПРП-007');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 6');
+  // Номер, якого не розібрати, не рахується; повтор — рахується
+  sign('Б/Н');
+  sign('ПРП-7');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 6; номер 7 повторюється');
+  // Лічильник відстав (номер вписали вручну меншим) — уже є номери, що зіткнуться
+  store.data.counters[docs.counterKey('ПРП')] = 4;
+  assert.deepEqual(docs.numberingIssues()[0].above, [5, 7]);
+  assert.match(docs.numberingIssues()[0].text, /номери 5, 7 уже є, а наступним стоїть 5$/);
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '008', post: '' }]);
+  // Ручна зміна номера закриває пропуск
+  docs.renumber(five.id, 'ПРП-004');
+  docs.renumber(docs.list().find((d) => d.regNo === 'ПРП-7').id, 'ПРП-006', true);
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номер 5');
+  // Свій вигляд номера: старі номери іншого вигляду не заважають, довгий список скорочується
+  docs.saveNumbering([{ label: 'ПРП', pre: '00-', next: '10', post: '/2026' }]);
+  for (const n of [10, 12, 14, 16, 18, 20, 22, 24, 30]) sign(`00-${n}/2026`);
+  const [r] = docs.numberingIssues();
+  assert.equal(r.gaps.length, 8);
+  assert.equal(r.text, 'ПРП: пропущено номери 11, 13, 15, 17, 19 і ще 3');
+  // Інший орган — свій журнал
+  store.data.settings.side = 'gov';
+  Object.assign(store.data.settings.profiles.gov, { name: 'Тест', position: 'kau' });
+  assert.deepEqual(docs.numberingIssues(), []);
+});
+
+test('перевірка нумерації: після початку нумерації спочатку старі номери не заважають', () => {
+  const { store, docs } = setup('pros');
+  const sign = (regNo) => docs.sign({ type: 'prp', input: { org: 'НПУ', text: 'а' }, options: regNo ? { regNo } : {}, force: true });
+  const old = [sign(), sign(), sign(), sign('ПРП-006')];
+  // Збереження таблиці без зміни «Наступного» нічого не перезапускає
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '007', post: '' }]);
+  assert.equal(docs.rule('ПРП').since, undefined);
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 4, 5');
+  // Новий рік: знову з 1
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '001', post: '' }]);
+  const since = docs.rule('ПРП').since;
+  assert.ok(since > 0);
+  for (const d of old) store.get('docs', d.id).publishedAt = since - 1000;
+  assert.deepEqual(docs.numberingIssues(), []);
+  sign(); sign();
+  assert.deepEqual(docs.numberingIssues(), [], 'повтори зі старими номерами не рахуються');
+  sign('ПРП-005');
+  assert.equal(docs.numberingIssues()[0].text, 'ПРП: пропущено номери 3, 4');
+  // Наступні збереження таблиці межу не зсувають, а дані після перезапуску її пам’ятають
+  docs.saveNumbering([{ label: 'ПРП', pre: 'ПРП-', next: '006', post: '' }]);
+  assert.equal(docs.rule('ПРП').since, since);
+  const again = new Store();
+  again.replace(JSON.parse(JSON.stringify(store.data)));
+  assert.equal(again.data.numbering[docs.counterKey('ПРП')].since, since);
+});
+
+test('«Сьогодні»: строки документів і справ', () => {
+  const H = 3600e3;
+  const p = setup('pros');
+  const zap = (hours) => p.docs.sign({ type: 'zap', input: { org: 'НПУ', hours, text: 'а' } });
+  const soon = zap(5);
+  zap(48);
+  const done = zap(2);
+  p.docs.setDone(done.id, true);
+  const late = zap(1);
+  late.due = NOW - H;
+  p.docs.annul(zap(3).id, 'Помилка в тексті');
+  p.store.data.pcases = [
+    { id: 'q1', no: '', title: 'Матеріали НПУ', status: 'review', receivedAt: NOW - 40 * H, docs: [] },
+    { id: 'q2', no: '', title: 'Стара', status: 'review', receivedAt: NOW - 50 * H, docs: [] },
+    { id: 'q3', no: '', title: 'Свіжа', status: 'review', receivedAt: NOW - H, docs: [] },
+    { id: 'q4', no: '', title: 'Передана', status: 'court', receivedAt: NOW - 50 * H, docs: [] },
+  ];
+  assert.deepEqual(p.docs.today().map((r) => [r.kind, r.id, r.late]), [['pcase', 'q2', true], ['doc', late.id, true], ['doc', soon.id, false], ['pcase', 'q1', false]]);
+  assert.equal(p.docs.today()[2].no, soon.regNo);
+
+  const j = setup('judge');
+  Object.assign(j.store.get('cases', 'c1'), { status: 'no_motion', noMotionUntil: NOW - H });
+  Object.assign(j.store.get('cases', 'c3'), { status: 'decided', appealUntil: NOW + 30 * H });
+  j.store.data.cases.push({ id: 'c4', title: 'Минуле засідання', status: 'hearing', hearing: { at: NOW - H }, docs: [] });
+  const rows = j.docs.today();
+  assert.deepEqual(rows.map((r) => [r.id, r.what, r.late]), [['c1', 'строк усунення недоліків', true], ['c2', 'засідання', false]]);
+  assert.equal(rows[1].event, true);
+  // Прокуратура не бачить судових справ, Уряд — жодних
+  assert.ok(p.docs.today().every((r) => r.kind !== 'case'));
 });

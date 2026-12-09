@@ -4,8 +4,9 @@ const crypto = require('crypto');
 const { TYPES, BY_KEY, GROUPS, courtName } = require('./doctypes');
 const { normalize, publicFields } = require('./fields');
 const { POS, MINISTRIES, SIDES, SIGNATURE_ORG, effective, posTitle } = require('./positions');
-const { UserError, now, must, clean } = require('./util');
+const { UserError, now, must, clean, H } = require('./util');
 const { PHRASE } = require('./store');
+const rules = require('./rules');
 const { cleanLayout, templateOf } = require('./layout');
 
 const GAP = '……';
@@ -24,6 +25,13 @@ const limit = (v, lo, hi, def) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo
 /** Місце штампа: аркуш і відсотки його ширини та висоти. */
 const stampPlace = (s) => ({ page: Math.round(limit(s?.page, 0, 99, 0)), x: limit(s?.x, -95, 100, 60), y: limit(s?.y, -95, 100, 70), w: limit(s?.w, 2, 95, 20) });
 const cleanNo = (v) => clean(v, 40).replace(/^№\s*/, '');
+/** Відсортовані номери → проміжки [від, до]. */
+const runs = (nums) => nums.reduce((out, n) => { const last = out.at(-1); if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]); return out; }, []);
+/** «6, 9, 12–20 і ще 4»: сусідні номери — проміжком, довгий список — коротко. */
+function spans(list, max = 6) {
+  const text = list.map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a}–${b}`));
+  return text.length > max ? `${text.slice(0, max - 1).join(', ')} і ще ${text.length - max + 1}` : text.join(', ');
+}
 const URL_RE = /(?:https?:\/\/|www\.|discord\.gg\/)[^\s<>()"«»]+/gi;
 
 /** Посилань у текстах документів немає: прибираються разом із порожніми дужками та підписами до них. */
@@ -46,7 +54,7 @@ function noLinks(text) {
 class LawError extends UserError {}
 
 class Docs {
-  constructor(store, court) { this.store = store; this.court = court; }
+  constructor(store, court) { this.store = store; this.court = court; this.hay = new WeakMap(); }
   get settings() { return this.store.data.settings; }
   get side() { return this.settings.side; }
 
@@ -87,7 +95,9 @@ class Docs {
   }
 
   def(type) {
-    const def = BY_KEY[type];
+    const def = Object.hasOwn(BY_KEY, type) ? BY_KEY[type] : null;
+    const off = rules.current()?.types;
+    must(!def || type === 'act' || !def.hidden || !(off && Object.hasOwn(off, type) && off[type].disabled), 'Цей вид документа вимкнено пакетом правил: його більше не видають.');
     must(def && this.canIssue(def), 'Цей документ ваша посада не видає.');
     return def;
   }
@@ -145,7 +155,7 @@ class Docs {
   build(def, fields, sp = null) {
     const a = this.helpers(def, sp);
     const phrase = clean(this.settings.phrase, 120);
-    const text = (s) => noLinks(s).replaceAll(` ${PHRASE}`, phrase ? ` ${phrase}` : '');
+    const text = (s) => noLinks(rules.phrases(s)).replaceAll(` ${PHRASE}`, phrase ? ` ${phrase}` : '');
     return {
       title: clean(text(def.titleOf(fields, a)), 300),
       body: def.body(fields, a).filter((x) => x !== null && x !== undefined).map(text).filter((x) => x.trim() !== ''),
@@ -213,10 +223,54 @@ class Docs {
       return { key: this.counterKey(clean(r.label, 40)), count: Number(next) - 1, rule: { pre: clean(r.pre, 20), post: clean(r.post, 15), width: next.length } };
     });
     for (const r of ready) {
+      const was = this.store.data.numbering[r.key];
+      const moved = r.count !== (this.store.data.counters[r.key] ?? 0);
       this.store.data.counters[r.key] = r.count;
       this.store.data.numbering[r.key] = r.rule;
+      // Нумерацію почали спочатку (наприклад, новий рік): «Наступний» змінили й він не більший за наявний номер.
+      // Тоді перевірка дивиться лише на документи після цієї зміни, інакше старі номери вічно були б «повторами»
+      const label = r.key.slice(this.counterKey('').length);
+      const top = Math.max(0, ...this.store.list('docs').filter((d) => d.side === this.side && d.label === label && d.regNo).map((d) => this.countOf(label, d.regNo) ?? 0));
+      const since = moved && r.count < top ? now() : Number(was?.since) || 0;
+      if (since) r.rule.since = since;
     }
     this.store.save();
+  }
+
+  /**
+   * Перевірка журналу за кожною серією номерів: пропуски, повтори й номери, не менші за «Наступний». Номери іншого вигляду
+   * не рахуються, як і документи до того, як нумерацію почали спочатку (див. saveNumbering).
+   */
+  numberingIssues() {
+    const series = new Map();
+    for (const d of this.store.list('docs')) {
+      if (d.side !== this.side || !d.label || !d.regNo) continue;
+      // Документи до того, як нумерацію почали спочатку, не рахуються
+      if (d.publishedAt < (Number(this.rule(d.label).since) || 0)) continue;
+      const n = this.countOf(d.label, d.regNo);
+      if (n === null) continue;
+      if (!series.has(d.label)) series.set(d.label, []);
+      series.get(d.label).push(n);
+    }
+    const out = [];
+    for (const [label, all] of series) {
+      const nums = all.sort((a, b) => a - b);
+      const have = [...new Set(nums)];
+      const dups = [...new Set(nums.filter((n, i) => n === nums[i - 1]))];
+      // Пропуски — між найменшим і найбільшим номером: свій початок нумерації пропуском не є
+      const holes = have.slice(1).map((n, i) => [have[i] + 1, n - 1]).filter(([a, b]) => a <= b);
+      const gaps = holes.reduce((sum, [a, b]) => sum + b - a + 1, 0);
+      const next = (this.store.data.counters[this.counterKey(label)] ?? 0) + 1;
+      const above = have.filter((n) => n >= next);
+      if (!gaps && !dups.length && !above.length) continue;
+      const many = (k) => (k > 1 ? 'номери' : 'номер');
+      const parts = [];
+      if (gaps) parts.push(`пропущено ${many(gaps)} ${spans(holes)}`);
+      if (dups.length) parts.push(`${many(dups.length)} ${spans(runs(dups))} ${dups.length > 1 ? 'повторюються' : 'повторюється'}`);
+      if (above.length) parts.push(`${many(above.length)} ${spans(runs(above))} уже є, а наступним стоїть ${next}`);
+      out.push({ label, gaps: holes, dups, above, next, text: `${label}: ${parts.join('; ')}` });
+    }
+    return out.sort((a, b) => a.label.localeCompare(b.label, 'uk'));
   }
 
   /** Інший номер уже підписаного документа. Разом із ним змінюються згадки в акті про анулювання. */
@@ -412,6 +466,22 @@ class Docs {
     }));
   }
 
+  /** Текст документа для пошуку малими літерами, без розмітки «**». Запам’ятовується, доки документ не змінився. */
+  haystack(d) {
+    const key = [d.regNo, d.title, d.verify, d.signerName, d.heading, d.body];
+    const had = this.hay.get(d);
+    if (had && had.key.every((x, i) => x === key[i])) return had.text;
+    const text = [d.regNo, d.title, d.verify, d.signerName, ...(d.heading ?? []), ...(d.body ?? [])].join(' ').replaceAll('**', '').toLowerCase();
+    this.hay.set(d, { key, text });
+    return text;
+  }
+
+  /** Пошук у журналі: номер, назва, код перевірки, підписант, шапка й текст. Повертає id знайдених документів. */
+  search(q, type = '') {
+    const want = String(q ?? '').trim().toLowerCase().slice(0, 200);
+    return this.store.list('docs').filter((d) => d.side === this.side && (!type || d.type === type) && this.haystack(d).includes(want)).map((d) => d.id);
+  }
+
   // Указ скасовують указом, решту — актом свого органу
   annulAct(doc, position = this.me().position) {
     return { ogp: 'ПОСТ', court: 'СУД' }[this.side] ?? (doc?.label === 'УКЗ' ? 'УКЗ' : ['pm', 'vpm', 'kau', 'ka_head'].includes(position) ? 'РОЗ' : 'НАК');
@@ -453,6 +523,14 @@ class Docs {
   isManual(doc) {
     if (typeof doc.manual === 'boolean') return doc.manual;
     try { return this.build(this.def(doc.type), doc.fields).body.join('\n') !== doc.body.join('\n'); } catch { return true; }
+  }
+
+  /** Що потребує уваги сьогодні: строки документів (минули або спливають за добу) і строки справ. */
+  today(within = 24 * H) {
+    const t = now();
+    const docs = this.store.list('docs').filter((d) => d.side === this.side && d.due && !d.done && d.status === 'published' && d.due - t <= within)
+      .map((d) => ({ kind: 'doc', id: d.id, no: d.regNo, title: d.title || BY_KEY[d.type]?.title || '', what: 'строк виконання', at: d.due, late: d.due < t }));
+    return [...docs, ...this.court.deadlines(this.side, within)].sort((a, b) => a.at - b.at);
   }
 
   setDone(id, done) { this.get(id).done = Boolean(done); this.store.save(); }

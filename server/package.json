@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler dev",
+    "test": "node --test \"test/*.test.js\"",
     "schema": "wrangler d1 execute ng-femida-library --remote --file schema.sql",
     "deploy": "wrangler deploy"
   },

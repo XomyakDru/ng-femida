@@ -70,6 +70,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.pri { border-color: transparent; background: linear-gradient(180deg, var(--acc), var(--acc-2)); color: var(--acc-ink); font-weight: 700; box-shadow: 0 8px 26px rgba(var(--glow), 0.3); }
 .btn.pri:hover { filter: brightness(1.08); }
 .btn.bad { color: var(--bad); }
+.btn.on { color: var(--acc); border-color: rgba(var(--glow), 0.45); background: rgba(var(--glow), 0.12); }
 .btn.ghost { background: none; border-color: transparent; color: var(--ink-2); }
 .btn.ghost:hover { background: var(--glass-2); color: var(--ink); }
 .btn.sm { min-height: 32px; padding: 4px 11px; font-size: 13px; border-radius: 10px; }
@@ -113,6 +114,9 @@ input[type="range"] { accent-color: var(--acc); width: 120px; }
 .tools.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tools.filters input, .tools.filters select { max-width: none; width: 100%; }
 .found { min-height: 32px; margin: -4px 0 10px; }
+.tiles > .empty { grid-column: 1 / -1; }
+.tiles.busy { opacity: 0.55; transition: opacity 0.2s; }
+.loadmore { display: flex; justify-content: center; margin-top: 16px; }
 .tile .row { gap: 6px; }
 .tile .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
 .box p.raw { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -251,3 +255,13 @@ details.more > div { padding: 0 15px 2px; }
 .toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @keyframes up { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Нумерація: попередження під таблицею; «Сьогодні» на першій сторінці */
+.numwarn { margin: -4px 0 16px; padding: 10px 14px; border: 1px solid rgba(255, 200, 97, 0.35); border-radius: 12px; background: rgba(255, 200, 97, 0.08); color: var(--warn); font-size: 12.5px; line-height: 1.5; }
+.numwarn ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); }
+.today .entry { padding: 9px 14px; }
+.today-more { margin: 8px 0 0; }
+
+/* Звіт про проблему: що саме буде надіслано */
+.sends { margin: 4px 0 8px; padding-left: 18px; color: var(--ink-2); line-height: 1.5; }
+.sends .raw { overflow-wrap: anywhere; user-select: text; }

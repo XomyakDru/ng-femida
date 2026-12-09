@@ -1,5 +1,5 @@
 // Прохід застосунку як користувач: npm run smoke. Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
-const { app, BrowserWindow, clipboard, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, safeStorage, session, shell } = require('electron');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -33,6 +33,8 @@ const pdfPages = (file) => (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Pa
 
 async function run() {
   await app.whenReady();
+  // Linux без сховища ключів (CI, xvfb): шифрування недоступне, тож вхід у бібліотеку не зберігся б. Windows має власне
+  if (process.platform === 'linux' && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
   while (!BrowserWindow.getAllWindows()[0]) await wait(50);
   const win = BrowserWindow.getAllWindows()[0];
   wc = win.webContents;
@@ -50,6 +52,7 @@ async function run() {
   await click('.start .pri');
   await until("document.querySelector('.tile')", 'каталог');
   await shot('03-create');
+  assert.equal(await js("return document.querySelector('.today')"), null, 'порожній блок «Сьогодні» не показується');
 
   for (const p of people) await call('savePerson', p);
 
@@ -201,12 +204,114 @@ async function run() {
   await call('copyPage', { id: v.id, page: 0 });
   assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
 
+  // Журнал: пошук по тексту документа
+  await js("await UI.go('journal')");
+  await fill('.tools input[type=search]', 'допитав свідків');
+  await until(`document.querySelector('.list [data-id="${v.id}"]')`, 'пошук по тексту');
+  await fill('.tools input[type=search]', 'такого тексту немає');
+  await until("document.querySelector('.list .empty')", 'нічого не знайдено');
+
+  // Повідомити про проблему: вікно показує, що буде надіслано; сервер бібліотеки недоступний — форма на GitHub з текстом
+  const browser = shell.openExternal;
+  let report = '';
+  shell.openExternal = async (url) => { report = url; };
+  assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
+  // Помилка фонової дії (автозбереження чернетки) людині не показується й «останньою» не стає
+  assert.equal((await js("return femida.call('saveDraft', { type: 'немає' })")).ok, false);
+  await js("await UI.go('settings')");
+  // Ключа пакета правил у збірці ще немає: діють вбудовані, кнопки повернення немає
+  assert.equal(await js("return document.querySelector('[data-rules]').textContent.trim()"), 'Правила: вбудовані');
+  assert.equal(await js("return document.querySelector('[data-a=builtin]')"), null);
+  await click('[data-a=report]');
+  await until("document.querySelector('.box [data-sends]')", 'вікно звіту');
+  const sends = await js("return document.querySelector('.box [data-sends]').textContent");
+  assert.ok(sends.includes(`Феміда NG ${app.getVersion()}`) && sends.includes('Впишіть номер.'), sends);
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('від 5 знаків')", 'порожній звіт не надсилається');
+  await fill('.box [name=text]', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.');
+  await fill('.box [name=contact]', 'Telegram @yurii');
+  await shot('10-settings-report');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('відкрилася форма на GitHub')", 'форма звіту');
+  assert.equal(await js("return document.querySelector('.box')"), null, 'вікно звіту закрито');
+  const issue = new URL(report);
+  assert.equal(`${issue.origin}${issue.pathname}`, 'https://github.com/XomyakDru/ng-femida/issues/new');
+  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error'), issue.searchParams.get('steps')], ['bug.yml', app.getVersion(), 'Впишіть номер.', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.']);
+  assert.ok(issue.searchParams.get('os'));
+  shell.openExternal = browser;
+
+  // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
+  const soon = await call('saveCase', { kind: 'civil', court: 'appeal', title: 'Позов про поновлення на посаді', plaintiffName: 'Ганна Позивач', status: 'hearing', hearingAt: Date.now() + 5 * 3600e3, hearingPlace: 'Капітолій' });
+  await js("await UI.go('create')");
+  await until("document.querySelector('.today [data-today]')?.textContent.includes('Позов про поновлення')", 'блок «Сьогодні»');
+  await shot('25-today');
+  await click('.today [data-today]');
+  await until("document.querySelector('.box')", 'картка справи');
+  await click('.box [data-no]');
+  await until("!document.querySelector('.box')", 'картку закрито');
+  // Перевірка нумерації: пропущений номер видно в налаштуваннях
+  const gap = await call('sign', { type: 'vyr', input: { ...verdict, case: soon.id }, options: { regNo: 'ВИР-003' }, force: true });
+  await js("await UI.go('settings')");
+  await until("document.querySelector('[data-numwarn]')?.textContent.includes('ВИР: пропущено номер 2')", 'попередження про нумерацію');
+  await js("document.querySelector('[data-numwarn]').scrollIntoView({ block: 'center' })");
+  await shot('26-numbering');
+  await call('removeDoc', { id: gap.id });
+  await call('removeRow', { list: 'cases', id: soon.id });
+  await js("await UI.go('settings')");
+  assert.equal(await js("return document.querySelector('[data-numwarn]')"), null, 'без пропусків попередження немає');
+
+  // Таблиці для Excel: журнал і справи — у папку з документами
+  const csvDir = path.join(dir, 'docs', 'Феміда NG');
+  const csv = async (start) => {
+    for (let i = 0; i < 100; i += 1) {
+      const f = fs.existsSync(csvDir) && fs.readdirSync(csvDir).find((x) => x.startsWith(start) && x.endsWith('.csv'));
+      if (f) return fs.readFileSync(path.join(csvDir, f), 'utf8');
+      await wait(50);
+    }
+    throw new Error(`Не дочекалися таблиці: ${start}`);
+  };
+  await js("await UI.go('journal')");
+  await click('[data-csv]');
+  assert.match(await csv('Журнал'), /^\uFEFFНомер;Дата;.*\r\nВИР-001;/s);
+  await until("document.querySelector('#toasts').textContent.includes('Вивантажено рядків: 1')", 'журнал вивантажено');
+  await js("await UI.go('cases')");
+  await click('[data-csv]');
+  assert.match(await csv('Судові справи'), /Обвинувачення Петра Умовного за ч\. 1 ст\. 5 КК;/);
+  // Кадри: дві догани судді, історія й аудит
+  for (const violation of ['Запізнення на засідання', 'Неявка без поважної причини']) {
+    await call('sign', { type: 'hr_reprimand', input: { person: { name: 'Орест Взірець', passport: '101' }, from: 'judge', kind: 'written', had: 0, violation }, force: true });
+  }
+  await js("await UI.go('staff')");
+  await until("document.querySelector('[data-key]')?.textContent.includes('догани: 2')", 'кадри');
+  assert.match(await js("return document.querySelector('[data-audit]').textContent"), /оголошена, коли ще не знята догана/);
+  await shot('32-staff');
+  await click('[data-key]');
+  await until("document.querySelectorAll('button.entry[data-doc]').length === 2", 'історія людини');
+  await shot('33-staff-person');
+  await click('button.entry[data-doc]');
+  await until("document.querySelector('.doc .top h2')", 'догана з історії');
+  await js("await UI.go('staff')");
+  await click('[data-csv]');
+  assert.match(await csv('Кадри'), /\r\nОрест Взірець;101;Суддя першої інстанції;;[^;]+, [^;]+;2;/);
+
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
   const net = session.fromPartition('send').protocol;
   let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };
   const cloud = await fakeCloud(async () => answer);
   net.handle('http', (req) => cloud.handle(req));
   net.handle('https', async () => Response.json({ access_token: 'token-1-yurii' }));
+  // Звіт про проблему з сервером: розробникові в Telegram, лише те, що показано у вікні
+  await js("await UI.go('settings')");
+  await click('[data-a=report]');
+  await fill('.box [name=text]', 'Звіт через сервер бібліотеки');
+  // Помилка, що сталася вже після відкриття вікна, у звіт не потрапляє: надсилається показане
+  const later = await js("return femida.call('renumber', { id: 'немає', regNo: 'А-1' })");
+  assert.ok(later.ok === false && later.error !== 'Впишіть номер.', later.error);
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('Дякуємо! Повідомлення надіслано.')", 'звіт надіслано');
+  assert.equal(cloud.telegram.sent.length, 1);
+  assert.match(cloud.telegram.sent[0].text, /^Феміда NG \d[\w.-]* · .+\nПомилка: Впишіть номер\.\n─+\nТекст:\n│ Звіт через сервер бібліотеки\n─+\nЗв’язок: не вказано$/);
+  assert.equal(cloud.telegram.sent[0].parse_mode, undefined);
   const realOpen = shell.openExternal;
   shell.openExternal = async (url) => { const q = new URL(url).searchParams; assert.equal(q.get('scope'), 'identify'); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };
   await js("await UI.go('library')");
@@ -230,8 +335,9 @@ async function run() {
   await click('[data-tab=all]');
   await until("document.querySelector('.tiles [data-id]')", 'зразок у списку');
   await shot('12-library');
-  const shownCards = () => js("return document.querySelectorAll('.tiles [data-id]').length");
-  assert.equal(await js("return document.querySelector('[data-f=form] option:last-child').textContent"), 'Вирок');
+  // Зразки приходять сторінками: після зміни фільтра чекаємо на відповідь сервера
+  const shownCards = async () => { await wait(20); await until("!document.querySelector('.tiles.busy')", 'сторінка зразків'); return js("return document.querySelectorAll('.tiles [data-id]').length"); };
+  assert.ok((await js("return [...document.querySelectorAll('[data-f=form] option')].map((o) => o.textContent)")).includes('Вирок'));
   await fill('[data-f=who]', 'gov');
   assert.equal(await shownCards(), 0);
   await click('[data-reset]');
@@ -250,7 +356,14 @@ async function run() {
   await click('.tiles [data-id]');
   await until("document.querySelector('.doc [data-desk] article.sheet')", 'зразок іншої посади');
   assert.equal(await js("return Boolean(document.querySelector('[data-a=use]'))"), false);
+  // «Корисно»: увійшли раніше, голос рахується й знімається
+  await click('[data-a=useful]');
+  await until("document.querySelector('[data-a=useful].on')?.textContent.includes('Корисно · 1')", 'корисно');
   await shot('12-library-other');
+  await click('[data-a=useful]');
+  await until("!document.querySelector('[data-a=useful].on') && document.querySelector('[data-a=useful]').textContent.trim() === 'Корисно'", 'голос знято');
+  await click('[data-a=useful]');
+  await until("document.querySelector('[data-a=useful].on')", 'корисно знову');
   await js("await UI.go('library')");
   await until("document.querySelector('[data-reset]')", 'фільтри');
   await click('[data-reset]');
@@ -258,6 +371,29 @@ async function run() {
   await click('.tiles [data-id]');
   await until("document.querySelector('.doc [data-desk] article.sheet')", 'перегляд зразка');
   await shot('12-library-sample');
+  // Багато зразків: перша сторінка й «Показати ще»
+  for (let i = 0; i < 70; i += 1) await cloud.env.DB.prepare("INSERT INTO items (id, type, label, title, note, payload, hash, who, author, shown, status, at) VALUES (?, 'free', 'НАК', ?, '', '{\"input\":{}}', '', 'y', 'Ніна', 1, 'published', ?)").bind(`10000000-0000-0000-0000-${String(i).padStart(12, '0')}`, `Наказ ${i}`, Date.now() - 1e6 - i).run();
+  await js("await UI.go('library')");
+  await until("document.querySelector('[data-reset]')", 'фільтри');
+  await click('[data-reset]');
+  assert.equal(await shownCards(), 60);
+  await until("!document.querySelector('.loadmore').classList.contains('hidden')", 'кнопка «Показати ще»');
+  await fill('[data-f=sort]', 'useful');
+  assert.equal(await shownCards(), 60);
+  assert.equal(await js("return document.querySelector('.tiles [data-id] b').textContent"), 'Наказ про чергування');
+  await click('[data-more]');
+  for (let i = 0; i < 100 && (await shownCards()) < 74; i += 1) await wait(50);
+  assert.equal(await shownCards(), 74);
+  assert.ok(await js("return document.querySelector('.loadmore').classList.contains('hidden')"));
+  await shot('12-library-more');
+  await js(`await UI.go('sample', { id: ${JSON.stringify((await js("return document.querySelector('.tiles [data-id]').dataset.id")))} })`);
+  await until("document.querySelector('[data-a=fav]')", 'зразок');
+  await js("await UI.go('library')");
+  await until("document.querySelector('[data-reset]')", 'фільтри');
+  await fill('[data-f=who]', 'mine');
+  await shownCards();
+  await click('.tiles [data-id]');
+  await until("document.querySelector('.doc [data-desk] article.sheet')", 'перегляд зразка');
   await click('[data-a=fav]');
   await until("document.querySelector('[data-a=fav]')?.textContent.includes('Прибрати')", 'в обраному');
   // Без зв’язку обране працює

@@ -1,7 +1,7 @@
 {
   "name": "ng-femida",
   "productName": "NG Femida",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Феміда NG — автономний застосунок для документів державної влади штату NG",
   "main": "src/main.js",
   "discordClientId": "1579194448020242502",
@@ -11,7 +11,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js server/test/*.test.js",
     "smoke": "electron test/smoke.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
@@ -23,7 +23,7 @@
     "@fontsource/manrope": "5.3.2",
     "@fontsource/tinos": "5.3.1",
     "@fontsource/unbounded": "5.3.1",
-    "electron": "45.6.1",
+    "electron": "45.6.2",
     "electron-builder": "26.18.0"
   },
   "build": {

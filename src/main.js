@@ -1,6 +1,6 @@
 // Вікно застосунку. Вікно мережі не має: дозволено лише власний протокол app://femida/ з файлами цього застосунку.
 // Назовні виходять тільки sender.js (документ у канал Discord), discord.js (вхід через Discord),
-// library.js (бібліотека зразків) і updater.js (нова версія).
+// library.js (бібліотека зразків), rules.js (пакет правил) і updater.js (нова версія).
 const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell, Menu, Tray } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -21,10 +21,17 @@ let win = null;
 let tray = null;
 let api = null;
 let scheduler = null;
+let rules = null;
+// Пакет правил: перевірка після запуску й далі раз на кілька годин
+const RULES_EVERY = 6 * 3600e3;
 let active = 0;
 let toldTray = false;
 let updater = null;
 let update = '';
+// Остання помилка, яку побачила людина: лише в пам’яті, для «Повідомити про проблему»
+let lastError = '';
+// Дії, помилок яких людина не бачить (фонові або тихі), і сам звіт: їхня помилка не стає «останньою»
+const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library']);
 
 // Малює процесор, а не відеокарта: поруч працює гра, і її відеопам’ять лишається їй
 app.disableHardwareAcceleration();
@@ -113,13 +120,15 @@ function jobsChanged(store) {
 }
 
 // Відповідь інтерфейсу — завжди об’єкт: зрозуміле повідомлення замість технічної помилки
-async function answer(run) {
+// remember: false — помилка цієї дії не стає «останньою» (звіт про проблему не має підмінити ту, про яку звітують)
+async function answer(run, remember = true) {
   try {
     return { ok: true, value: (await run()) ?? null };
   } catch (e) {
     const known = e instanceof UserError;
     const text = known ? e.message : ['EACCES', 'EPERM', 'EBUSY', 'EROFS'].includes(e?.code) ? 'Немає доступу до файлу. Закрийте його в інших програмах або оберіть іншу папку.'
       : e?.code === 'ENOSPC' ? 'На диску немає місця.' : `Не вдалося виконати дію: ${e?.message ?? e}`;
+    if (remember) lastError = text;
     return { ok: false, law: e instanceof LawError, error: text };
   }
 }
@@ -130,7 +139,7 @@ function start() {
   lockDown();
   const store = new Store(path.join(app.getPath('userData'), 'femida.json'));
   const changed = () => jobsChanged(store);
-  ({ actions: api, scheduler } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update }));
+  ({ actions: api, scheduler, rules } = createApi({ store, app, shell, dialog, window: () => win, notify, changed, update: () => update, lastError: () => lastError }));
   api.installUpdate = () => {
     if (!update) throw new UserError('Нової версії ще немає.');
     // Одна дія — це саме натискання
@@ -145,7 +154,7 @@ function start() {
       return await answer(() => {
         if (!Object.hasOwn(api, name) || name === 'dragItem') throw new UserError('Невідома дія.');
         return api[name](arg ?? {});
-      });
+      }, !QUIET.has(name));
     } finally {
       active -= counts;
       quitIfIdle();
@@ -167,6 +176,9 @@ function start() {
       },
     });
   }
+  const fresh = async () => { if (await rules.check()) win?.webContents.send('rules'); };
+  setTimeout(fresh, 15000).unref?.();
+  setInterval(fresh, RULES_EVERY).unref?.();
   if (!process.argv.includes('--tray')) createWindow();
   changed();
   quitIfIdle();

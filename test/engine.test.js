@@ -347,6 +347,15 @@ test('зображення: окремі файли, перехід зі ста�
   delete e.data.assets[key(mark)];
   assert.equal(e.image(key(mark)), mark);
   assert.equal(e.image('../femida'), null);
+  // Файл є, але прочитати не вдалося (тут — тека замість файлу): null не запам’ятовується, копія не робиться без нього
+  const f = new Store(file);
+  fs.mkdirSync(path.join(assetsDir, `${key(pen)}.png`));
+  assert.equal(f.image(key(pen)), null);
+  assert.throws(() => f.full(), /Не вдалося прочитати зображення .*спробуйте ще раз/);
+  fs.rmdirSync(path.join(assetsDir, `${key(pen)}.png`));
+  fs.writeFileSync(path.join(assetsDir, `${key(pen)}.png`), 'підпис');
+  assert.equal(f.image(key(pen)), pen, 'наступна спроба читає файл');
+  assert.equal(f.full().assets[key(pen)], pen);
   // Чужі ключі й види відкидаються
   e.replace({ ...e.data, assets: { '../x': 'png', [key(pen)]: 'gif', [key(seal)]: 'jpeg' } });
   assert.deepEqual(Object.keys(e.data.assets), [key(seal)]);

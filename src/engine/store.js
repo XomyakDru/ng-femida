@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { uid, must } = require('./util');
+const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
 const { SIDES } = require('./positions');
 
@@ -157,7 +157,13 @@ class Store {
 
   /** Усі дані з вбудованими зображеннями — для резервної копії: один файл, який відкриють і старіші версії. */
   full() {
-    const assets = Object.fromEntries(Object.keys(this.data.assets).map((id) => [id, this.image(id)]).filter(([, v]) => v));
+    const assets = {};
+    for (const id of Object.keys(this.data.assets)) {
+      const { url, busy } = this.read(id);
+      // Неповна копія виглядала б справною, тож краще не зберігати її зовсім
+      if (busy) throw new UserError(`Не вдалося прочитати зображення ${id} з теки assets, спробуйте ще раз. Якщо не допомагає — закрийте програми, які можуть тримати файли застосунку.`);
+      if (url) assets[id] = url;
+    }
     return { ...this.data, assets };
   }
 
@@ -180,13 +186,20 @@ class Store {
   }
 
   /** data URL зображення: з пам’яті, а вперше — з файлу. Немає файлу — null, як і для невідомого ключа. */
-  image(id) {
-    if (!id || typeof id !== 'string') return null;
-    if (this.blobs.has(id)) return this.blobs.get(id);
-    if (!this.file || !KEY.test(id)) return null;
+  image(id) { return this.read(id).url; }
+
+  /**
+   * { url, busy }: busy — файл є, але прочитати не вдалося (зайнятий, немає доступу). Тоді null не запам’ятовується:
+   * наступного разу спробуємо знову. Відсутній файл (ENOENT) запам’ятовується як null.
+   */
+  read(id) {
+    if (!id || typeof id !== 'string') return { url: null, busy: false };
+    if (this.blobs.has(id)) return { url: this.blobs.get(id), busy: false };
+    if (!this.file || !KEY.test(id)) return { url: null, busy: false };
     // Вид відомий з JSON; якщо ключ загубився (наприклад, файл даних зберегла старіша версія), шукаємо файл будь-якого виду
     const known = this.data.assets[id];
     let url = null;
+    let busy = false;
     for (const type of known ? [known] : Object.keys(EXT)) {
       try {
         const buf = fs.readFileSync(this.path(id, type));
@@ -194,10 +207,12 @@ class Store {
         url = `data:image/${type};base64,${buf.toString('base64')}`;
         this.data.assets[id] = type;
         break;
-      } catch { /* немає такого файлу */ }
+      } catch (e) {
+        if (e?.code !== 'ENOENT') busy = true;
+      }
     }
-    this.blobs.set(id, url);
-    return url;
+    if (url || !busy) this.blobs.set(id, url);
+    return { url, busy: !url && busy };
   }
 }
 

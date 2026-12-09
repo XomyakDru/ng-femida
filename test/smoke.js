@@ -50,6 +50,7 @@ async function run() {
   await click('.start .pri');
   await until("document.querySelector('.tile')", 'каталог');
   await shot('03-create');
+  assert.equal(await js("return document.querySelector('.today')"), null, 'порожній блок «Сьогодні» не показується');
 
   for (const p of people) await call('savePerson', p);
 
@@ -200,6 +201,26 @@ async function run() {
   assert.equal(await clipboard.readText(), 'Текст');
   await call('copyPage', { id: v.id, page: 0 });
   assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
+
+  // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
+  const soon = await call('saveCase', { kind: 'civil', court: 'appeal', title: 'Позов про поновлення на посаді', plaintiffName: 'Ганна Позивач', status: 'hearing', hearingAt: Date.now() + 5 * 3600e3, hearingPlace: 'Капітолій' });
+  await js("await UI.go('create')");
+  await until("document.querySelector('.today [data-today]')?.textContent.includes('Позов про поновлення')", 'блок «Сьогодні»');
+  await shot('25-today');
+  await click('.today [data-today]');
+  await until("document.querySelector('.box')", 'картка справи');
+  await click('.box [data-no]');
+  await until("!document.querySelector('.box')", 'картку закрито');
+  // Перевірка нумерації: пропущений номер видно в налаштуваннях
+  const gap = await call('sign', { type: 'vyr', input: { ...verdict, case: soon.id }, options: { regNo: 'ВИР-003' }, force: true });
+  await js("await UI.go('settings')");
+  await until("document.querySelector('[data-numwarn]')?.textContent.includes('ВИР: пропущено номер 2')", 'попередження про нумерацію');
+  await js("document.querySelector('[data-numwarn]').scrollIntoView({ block: 'center' })");
+  await shot('26-numbering');
+  await call('removeDoc', { id: gap.id });
+  await call('removeRow', { list: 'cases', id: soon.id });
+  await js("await UI.go('settings')");
+  assert.equal(await js("return document.querySelector('[data-numwarn]')"), null, 'без пропусків попередження немає');
 
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
   const net = session.fromPartition('send').protocol;

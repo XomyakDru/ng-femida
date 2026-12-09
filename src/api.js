@@ -113,7 +113,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
         meta: META, version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
         settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
-        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
+        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
       };
     },
 
@@ -198,6 +198,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     saveTemplate: ({ type, layout }) => docs.saveTemplate(type, layout),
     renumber: ({ id, regNo, force }) => docs.renumber(id, regNo, force === true),
     saveNumbering: ({ rows }) => docs.saveNumbering(rows),
+    numberingIssues: () => docs.numberingIssues(),
     setDone: ({ id, done }) => docs.setDone(id, done),
 
     // ---------- файли ----------

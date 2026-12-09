@@ -251,3 +251,9 @@ details.more > div { padding: 0 15px 2px; }
 .toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @keyframes up { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Нумерація: попередження під таблицею; «Сьогодні» на першій сторінці */
+.numwarn { margin: -4px 0 16px; padding: 10px 14px; border: 1px solid rgba(255, 200, 97, 0.35); border-radius: 12px; background: rgba(255, 200, 97, 0.08); color: var(--warn); font-size: 12.5px; line-height: 1.5; }
+.numwarn ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); }
+.today .entry { padding: 9px 14px; }
+.today-more { margin: 8px 0 0; }

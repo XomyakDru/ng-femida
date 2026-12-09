@@ -1,5 +1,5 @@
 // Прохід застосунку як користувач: npm run smoke. Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
-const { app, BrowserWindow, clipboard, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, safeStorage, session, shell } = require('electron');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -33,6 +33,8 @@ const pdfPages = (file) => (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Pa
 
 async function run() {
   await app.whenReady();
+  // Linux без сховища ключів (CI, xvfb): шифрування недоступне, тож вхід у бібліотеку не зберігся б. Windows має власне
+  if (process.platform === 'linux' && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
   while (!BrowserWindow.getAllWindows()[0]) await wait(50);
   const win = BrowserWindow.getAllWindows()[0];
   wc = win.webContents;

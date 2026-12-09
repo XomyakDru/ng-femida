@@ -8,7 +8,7 @@ const { Store } = require('../src/engine/store');
 const { Court } = require('../src/engine/court');
 const { Docs } = require('../src/engine/docs');
 const { buildRegistry, stateText } = require('../src/engine/registry');
-const { toCsv, cell } = require('../src/engine/csv');
+const { toCsv, cell, KEEP } = require('../src/engine/csv');
 
 // Час іде вперед: кожен документ підписано пізніше за попередній
 const H = 3600e3;
@@ -127,6 +127,13 @@ test('CSV: роздільник, лапки, захист від формул', 
   assert.equal(cell('=HYPERLINK("http://x";"y")'), '"\'=HYPERLINK(""http://x"";""y"")"');
   assert.equal(cell(null), '');
   assert.equal(cell(3), '3');
+  // Нулі спереду й довгі номери лишаються текстом, без формул; звичайні числа — числами
+  assert.equal(cell('0012345'), `${KEEP}0012345`);
+  assert.equal(cell('001'), `${KEEP}001`);
+  assert.equal(cell('1234567890123'), `${KEEP}1234567890123`);
+  for (const plain of ['0', '12345', '1,5', 'А-0012']) assert.equal(cell(plain), plain);
+  assert.equal(cell('=0012345'), "'=0012345");
+  assert.ok(!cell('0012345').startsWith('='));
   assert.equal(toCsv(['А', 'Б'], [['1', 'x;y']]), '﻿А;Б\r\n1;"x;y"\r\n');
 });
 

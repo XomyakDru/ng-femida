@@ -372,14 +372,14 @@ async function run() {
   await until("document.querySelector('[data-reset]')", 'фільтри');
   await click('[data-reset]');
   assert.equal(await shownCards(), 60);
-  await until("!document.querySelector('.more').classList.contains('hidden')", 'кнопка «Показати ще»');
+  await until("!document.querySelector('.loadmore').classList.contains('hidden')", 'кнопка «Показати ще»');
   await fill('[data-f=sort]', 'useful');
   assert.equal(await shownCards(), 60);
   assert.equal(await js("return document.querySelector('.tiles [data-id] b').textContent"), 'Наказ про чергування');
   await click('[data-more]');
   for (let i = 0; i < 100 && (await shownCards()) < 74; i += 1) await wait(50);
   assert.equal(await shownCards(), 74);
-  assert.ok(await js("return document.querySelector('.more').classList.contains('hidden')"));
+  assert.ok(await js("return document.querySelector('.loadmore').classList.contains('hidden')"));
   await shot('12-library-more');
   await js(`await UI.go('sample', { id: ${JSON.stringify((await js("return document.querySelector('.tiles [data-id]').dataset.id")))} })`);
   await until("document.querySelector('[data-a=fav]')", 'зразок');

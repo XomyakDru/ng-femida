@@ -116,7 +116,7 @@ input[type="range"] { accent-color: var(--acc); width: 120px; }
 .found { min-height: 32px; margin: -4px 0 10px; }
 .tiles > .empty { grid-column: 1 / -1; }
 .tiles.busy { opacity: 0.55; transition: opacity 0.2s; }
-.more { display: flex; justify-content: center; margin-top: 16px; }
+.loadmore { display: flex; justify-content: center; margin-top: 16px; }
 .tile .row { gap: 6px; }
 .tile .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
 .box p.raw { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

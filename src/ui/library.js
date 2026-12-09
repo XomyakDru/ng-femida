@@ -72,6 +72,7 @@
   // ───────── фільтри ─────────
   const PERIOD = [['7', 'За тиждень'], ['30', 'За місяць'], ['365', 'За рік']];
   const SORT = { top: (a, b) => b.taken - a.taken || b.at - a.at, new: (a, b) => b.at - a.at, name: (a, b) => a.title.localeCompare(b.title, 'uk') };
+  const SHELF_SORT = [['top', 'Спершу популярні'], ['useful', 'Спершу корисні'], ['new', 'Спершу нові']];
   const unique = (rows, key, name) => [...new Map(rows.map((x) => [x[key], x[name]]))].sort((a, b) => a[1].localeCompare(b[1], 'uk'));
   const TOOLS = `<div class="tools filters"><input type="search" placeholder="Назва, опис або автор" aria-label="Пошук"><select data-f="who" aria-label="Хто видає"></select><select data-f="form" aria-label="Форма"></select><select data-f="type" aria-label="Вид документа"></select><select data-f="days" aria-label="Коли додано"></select><select data-f="sort" aria-label="Порядок"></select></div>
     <p class="row small muted found"><span data-count></span><button class="btn sm ghost" data-reset>Скинути фільтри</button></p><div class="tiles"></div>`;
@@ -98,23 +99,27 @@
     let seq = 0;
     let timer = 0;
     Object.assign(f, data.filters);
+    // Порядок «За назвою» є лише в обраному: тут його замінює типовий
+    if (!SHELF_SORT.some(([k]) => k === f.sort)) f.sort = 'top';
     tools(root, f, (key) => {
       clearTimeout(timer);
       box.classList.add('busy');
       // Текст — коли людина зупинилася, решта — одразу
       timer = setTimeout(() => load(false), key === 'q' ? 300 : 0);
     });
-    root.insertAdjacentHTML('beforeend', '<p class="more hidden"><button class="btn" data-more>Показати ще</button></p>');
+    root.insertAdjacentHTML('beforeend', '<p class="loadmore hidden"><button class="btn" data-more>Показати ще</button></p>');
     const box = $('.tiles', root);
     const more = $('[data-more]', root);
     const draw = () => {
-      const lists = { who: whoList(f), form: UI.opts(options.forms, f.form, 'Усі форми'), type: UI.opts(options.types, f.type, 'Усі види'), days: UI.opts(PERIOD, f.days, 'За весь час'), sort: UI.opts([['top', 'Спершу популярні'], ['useful', 'Спершу корисні'], ['new', 'Спершу нові']], f.sort) };
+      const lists = { who: whoList(f), form: UI.opts(options.forms, f.form, 'Усі форми'), type: UI.opts(options.types, f.type, 'Усі види'), days: UI.opts(PERIOD, f.days, 'За весь час'), sort: UI.opts(SHELF_SORT, f.sort) };
       for (const el of $$('[data-f]', root)) el.innerHTML = lists[el.dataset.f];
       $('[data-count]', root).textContent = rows.length ? `Показано: ${rows.length}${next ? ', є ще' : ''}` : '';
       $('[data-reset]', root).classList.toggle('hidden', !filtered(f));
       box.classList.remove('busy');
       if (!rows.length && !next) {
         box.innerHTML = filtered(f) ? UI.empty('Нічого не знайдено', 'Змініть пошук або скиньте фільтри.') : UI.empty('Зразків ще немає', 'Поділіться своїм документом, і він з’явиться першим.');
+      } else if (!rows.length) {
+        box.innerHTML = UI.empty('Тут нічого не знайдено', 'Серед переглянутих зразків немає таких. Натисніть «Показати ще», щоб шукати далі.');
       } else {
         box.innerHTML = rows.map((x) => tile(x)).join('');
         for (const b of $$('[data-id]', box)) b.onclick = () => UI.go('sample', { id: b.dataset.id });

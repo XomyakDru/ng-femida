@@ -8,7 +8,7 @@
   /** Таблиця в папку з документами; кнопка «Показати» відкриває її в провіднику. */
   UI.exportCsv = (what, btn) => UI.busy(btn, async () => {
     const r = await UI.call('exportCsv', { what });
-    if (r) UI.toast(`Вивантажено рядків: ${r.count}. Файл відкривається в Excel.`, { file: r.file });
+    if (r) UI.toast(`Вивантажено рядків: ${r.count}. Файл збережено, його можна відкрити в Excel.`, { file: r.file });
   });
   UI.csvButton = () => `<button class="btn" data-csv>${UI.icon('save')}Вивантажити в Excel</button>`;
   UI.wireCsv = (root, what) => { const b = $('[data-csv]', root); if (b) b.onclick = () => UI.exportCsv(what, b); };

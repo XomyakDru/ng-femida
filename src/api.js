@@ -123,7 +123,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     if (!kinds.some((x) => x.type === type)) type = '';
     const types = type ? [type] : who ? kinds.map((x) => x.type) : [];
     const options = { forms, types: kinds.map((x) => [x.type, x.typeName]).sort(byName) };
-    const filters = { form, type };
+    const filters = { form, type, sort: SORT[sort] ? sort : 'top' };
     if (who && !types.length) return { items: [], next: '', options, filters };
     const query = { sort: SORT[sort] ?? 'popular', limit: '60' };
     if (after) query.after = String(after);
@@ -131,9 +131,16 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     if (types.length) query.type = types.join(',');
     if (form) query.label = form;
     if (Number(days) > 0) query.since = String(Date.now() - Number(days) * 864e5);
-    const r = await library.list(query);
-    const items = r.items.map(onShelf).filter((x) => x && (!who || (who === 'mine' ? x.mine : x.sides.includes(who)))).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) }));
-    return { items, next: typeof r.next === 'string' ? r.next : '', options, filters };
+    // Сторінка, де після точного відбору нічого не лишилося, не показується порожньою: беремо наступну, до 5 поспіль
+    let items = [];
+    let next = '';
+    for (let pages = 0; pages < 5 && !items.length && (pages === 0 || next); pages += 1) {
+      if (next) query.after = next;
+      const r = await library.list(query);
+      next = typeof r.next === 'string' ? r.next : '';
+      items = r.items.map(onShelf).filter((x) => x && (!who || (who === 'mine' ? x.mine : x.sides.includes(who)))).map((x) => ({ ...x, fav: Boolean(favOf(x.id)) }));
+    }
+    return { items, next, options, filters };
   };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [

@@ -13,6 +13,8 @@ const PAGE = 50;
 const MAX_PAGE = 200;
 // Скільки рядків переглянути заради пошуку по тексту за один запит
 const SCAN = 2000;
+// Видів у фільтрі: D1 приймає до 100 параметрів у запиті, решта — інші умови й курсор
+const MAX_TYPES = 90;
 const MAX_BODY = 60000;
 const MAX_TEXT = 30000;
 const RETRY = 3;
@@ -71,7 +73,14 @@ async function login(env, { token }) {
 }
 
 // ---------- зразки ----------
-const COLUMNS = "id, type, label, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful";
+// «Корисно» — з лічильника useful (u), а не підрахунком голосів для кожного рядка
+const COLUMNS = "id, type, label, title, note, CASE shown WHEN 1 THEN author ELSE '' END AS author, taken, at, COALESCE(u.n, 0) AS useful";
+const ITEMS = 'items LEFT JOIN useful u ON u.item = items.id';
+/** Перелічити голоси зразка заново: у тому самому пакеті, що й зміна голосу; без голосів рядка немає. */
+const recount = (env, id) => [
+  env.DB.prepare('INSERT INTO useful (item, n) SELECT ?1, COUNT(*) FROM votes WHERE item = ?1 ON CONFLICT (item) DO UPDATE SET n = excluded.n').bind(id),
+  env.DB.prepare('DELETE FROM useful WHERE item = ? AND n = 0').bind(id),
+];
 const all = async (q) => (await q.all()).results;
 const changed = async (q) => (await q.run()).meta.changes > 0;
 
@@ -113,6 +122,7 @@ const remove = (env, id, reason = '') => env.DB.batch([
   env.DB.prepare("UPDATE items SET status = ?, reason = ?, payload = '{}' WHERE id = ?").bind(reason ? 'rejected' : 'gone', reason, id),
   env.DB.prepare('DELETE FROM reports WHERE item = ?').bind(id),
   env.DB.prepare('DELETE FROM votes WHERE item = ?').bind(id),
+  env.DB.prepare('DELETE FROM useful WHERE item = ?').bind(id),
 ]);
 
 async function report(env, me, { id, reason }) {
@@ -127,14 +137,36 @@ async function report(env, me, { id, reason }) {
   return {};
 }
 
-/** «Корисно»: один голос від людини; за власний зразок голосувати не можна. */
+/** «Корисно»: один голос від людини; за власний зразок голосувати не можна. Зняти свій голос можна завжди. */
 async function vote(env, me, { id, on }) {
-  const x = await env.DB.prepare("SELECT who FROM items WHERE id = ? AND status = 'published'").bind(String(id)).first();
-  must(x, 'Зразка вже немає.', 404);
-  must(x.who !== me.who, 'Свій зразок оцінити не можна.');
-  await env.DB.prepare(on === false ? 'DELETE FROM votes WHERE item = ? AND who = ?' : 'INSERT OR IGNORE INTO votes (item, who) VALUES (?, ?)').bind(String(id), me.who).run();
-  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM votes WHERE item = ?').bind(String(id)).first();
-  return { on: on !== false, useful: n };
+  id = String(id);
+  const count = async () => (await env.DB.prepare('SELECT n FROM useful WHERE item = ?').bind(id).first())?.n ?? 0;
+  if (on === false) {
+    await env.DB.batch([env.DB.prepare('DELETE FROM votes WHERE item = ? AND who = ?').bind(id, me.who), ...recount(env, id)]);
+    return { on: false, useful: await count() };
+  }
+  // Голос додається одним запитом і лише за опублікований чужий зразок
+  const [added] = await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO votes (item, who) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM items WHERE id = ?1 AND status = 'published' AND who != ?2)").bind(id, me.who),
+    ...recount(env, id),
+  ]);
+  if (!added.meta.changes && !(await env.DB.prepare('SELECT 1 FROM votes WHERE item = ? AND who = ?').bind(id, me.who).first())) {
+    // Чому не додано: пояснення лише тут, у рідкісному випадку
+    const x = await env.DB.prepare("SELECT who FROM items WHERE id = ? AND status = 'published'").bind(id).first();
+    must(x, 'Зразка вже немає.', 404);
+    must(x.who !== me.who, 'Свій зразок оцінити не можна.');
+  }
+  return { on: true, useful: await count() };
+}
+
+/** «Взяли»: один раз на добу від людини. Хто — відбиток входу, а без входу — відбиток адреси (саму адресу не зберігаємо). */
+async function take(env, { id }, req) {
+  id = String(id);
+  const me = await session(env, req).catch(() => null);
+  const who = me ? me.who : (await sign(env, `ip:${req.headers.get('cf-connecting-ip') ?? ''}`)).slice(0, 32);
+  const fresh = await changed(env.DB.prepare("INSERT OR IGNORE INTO takes (item, who, day) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM items WHERE id = ?1 AND status = 'published')").bind(id, who, today()));
+  if (fresh) await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(id).run();
+  return {};
 }
 
 // ---------- звіт про проблему ----------
@@ -173,8 +205,9 @@ async function problem(env, body, req) {
 }
 
 // ---------- список ----------
-// Порядок і ключ курсора: після якого рядка продовжувати
+// Порядок і ключ курсора: після якого рядка продовжувати. EXPR — як порахувати ключ у WHERE (там назв стовпців вибірки немає)
 const ORDER = { new: ['at', 'id'], popular: ['taken', 'at', 'id'], useful: ['useful', 'at', 'id'] };
+const EXPR = { at: 'items.at', id: 'items.id', taken: 'items.taken', useful: 'COALESCE(u.n, 0)' };
 const fold = (v) => String(v ?? '').toLowerCase();
 
 /** Сторінка списку: ?after=курсор&type=a,b&label=&since=&q=&sort=new|popular|useful&limit= */
@@ -182,8 +215,9 @@ async function page(env, p) {
   const sort = Object.hasOwn(ORDER, p.sort) ? p.sort : 'new';
   const keys = ORDER[sort];
   const limit = Math.min(MAX_PAGE, Math.max(1, Math.trunc(Number(p.limit)) || PAGE));
-  const types = String(p.type ?? '').split(',').filter((t) => /^\w{1,40}$/.test(t)).slice(0, 100);
-  const where = ["status = 'published'"];
+  const types = [...new Set(String(p.type ?? '').split(',').filter((t) => /^\w{1,40}$/.test(t)))];
+  must(types.length <= MAX_TYPES, `Забагато видів у фільтрі: до ${MAX_TYPES}.`);
+  const where = ["items.status = 'published'"];
   const args = [];
   if (types.length) { where.push(`type IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
   if (/^[А-ЯІЇЄҐ]{1,8}$/.test(p.label ?? '')) { where.push('label = ?'); args.push(p.label); }
@@ -200,7 +234,7 @@ async function page(env, p) {
   let scanned = 0;
   let more = true;
   while (items.length <= limit && more && scanned < SCAN) {
-    const sql = `SELECT * FROM (SELECT ${COLUMNS} FROM items WHERE ${where.join(' AND ')})${after ? ` WHERE (${keys.join(', ')}) < (${keys.map(() => '?').join(', ')})` : ''} ORDER BY ${keys.map((k) => `${k} DESC`).join(', ')} LIMIT ?`;
+    const sql = `SELECT ${COLUMNS} FROM ${ITEMS} WHERE ${where.join(' AND ')}${after ? ` AND (${keys.map((k) => EXPR[k]).join(', ')}) < (${keys.map(() => '?').join(', ')})` : ''} ORDER BY ${keys.map((k) => `${EXPR[k]} DESC`).join(', ')} LIMIT ?`;
     const rows = await all(env.DB.prepare(sql).bind(...args, ...(after ?? []), chunk));
     scanned += rows.length;
     more = rows.length === chunk;
@@ -247,6 +281,9 @@ async function decide(env, { id, action, who }) {
       env.DB.prepare('DELETE FROM reports WHERE item IN (SELECT id FROM items WHERE who = ?)').bind(item.who),
       env.DB.prepare('DELETE FROM votes WHERE item IN (SELECT id FROM items WHERE who = ?1) OR who = ?1').bind(item.who),
       env.DB.prepare("UPDATE items SET status = 'gone', payload = '{}' WHERE who = ?").bind(item.who),
+      // Голоси заблокованого зникли й з чужих зразків: лічильники перераховуються (рідкісна дія власника)
+      env.DB.prepare('UPDATE useful SET n = (SELECT COUNT(*) FROM votes WHERE votes.item = useful.item)'),
+      env.DB.prepare('DELETE FROM useful WHERE n = 0'),
     ]);
   }
   return {};
@@ -257,6 +294,12 @@ export async function tidy(env, review) {
   const t = Date.now();
   await env.DB.prepare("DELETE FROM items WHERE at < ? AND status IN ('gone', 'rejected')").bind(t - 7 * DAY).run();
   await env.DB.prepare('DELETE FROM problems WHERE day < ?').bind(new Date(t - 7 * DAY).toISOString().slice(0, 10)).run();
+  await env.DB.prepare('DELETE FROM takes WHERE day < ?').bind(new Date(t - 2 * DAY).toISOString().slice(0, 10)).run();
+  // Голоси й лічильники зразків, яких у базі вже немає
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM votes WHERE item NOT IN (SELECT id FROM items)'),
+    env.DB.prepare('DELETE FROM useful WHERE item NOT IN (SELECT id FROM items)'),
+  ]);
   const rows = await all(env.DB.prepare("SELECT * FROM items WHERE status = 'queue' AND tried < ? ORDER BY tried LIMIT ?").bind(t - 120000, RETRY));
   for (const item of rows) if (!(await settle(env, review, item))) break;
 }
@@ -315,15 +358,15 @@ async function rulesOwner(env, req) {
 // ---------- запити ----------
 const open = {
   // Без параметрів — як для 1.1.0: усе одразу
-  'GET /list': async (env, p) => (LIST_PARAMS.some((k) => Object.hasOwn(p, k)) ? page(env, p) : { items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM items WHERE status = 'published' ORDER BY at DESC LIMIT ${LIST}`)) }),
-  'POST /take': async (env, { id }) => { await env.DB.prepare("UPDATE items SET taken = taken + 1 WHERE id = ? AND status = 'published'").bind(String(id)).run(); return {}; },
+  'GET /list': async (env, p) => (LIST_PARAMS.some((k) => Object.hasOwn(p, k)) ? page(env, p) : { items: await all(env.DB.prepare(`SELECT ${COLUMNS} FROM ${ITEMS} WHERE items.status = 'published' ORDER BY items.at DESC LIMIT ${LIST}`)) }),
+  'POST /take': take,
   'POST /login': login,
   // «/report» — скарга на зразок, тож звіт про проблему має власну адресу
   'POST /problem': problem,
   'GET /rules': rulesNow,
 };
 const member = {
-  'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare("SELECT id, type, title, note, taken, (SELECT COUNT(*) FROM votes WHERE item = items.id) AS useful, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM items WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200").bind(me.who)) }),
+  'GET /mine': async (env, me) => ({ author: me.author, owner: me.owner, items: await all(env.DB.prepare(`SELECT id, type, title, note, taken, COALESCE(u.n, 0) AS useful, at, status, CASE status WHEN 'rejected' THEN reason ELSE '' END AS reason FROM ${ITEMS} WHERE who = ? AND status != 'gone' ORDER BY at DESC LIMIT 200`).bind(me.who)) }),
   'POST /share': share,
   'POST /report': report,
   'POST /vote': vote,
@@ -336,7 +379,7 @@ const member = {
 const owner = { 'GET /desk': desk, 'POST /decide': (env, _me, body) => decide(env, body) };
 
 async function item(env, req, id) {
-  const x = await env.DB.prepare(`SELECT ${COLUMNS}, payload, status, who FROM items WHERE id = ? AND status IN ('published', 'hold', 'queue')`).bind(id).first();
+  const x = await env.DB.prepare(`SELECT ${COLUMNS}, payload, status, who FROM ${ITEMS} WHERE id = ? AND status IN ('published', 'hold', 'queue')`).bind(id).first();
   must(x, 'Зразка вже немає.', 404);
   // Опублікований можна взяти й без входу; з входом — ще й чи позначено «Корисно»
   const me = x.status === 'published' ? await session(env, req).catch(() => null) : await session(env, req);

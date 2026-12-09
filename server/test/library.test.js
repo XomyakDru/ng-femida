@@ -204,8 +204,8 @@ test('мої зразки й прибирання свого', async (t) => {
   const a = (await s.post('/share', doc(1), ann)).body.id;
   const b = (await s.post('/share', doc(2), ann)).body.id;
   await s.post('/share', doc(3), u3);
-  await s.post('/take', { id: a });
-  await s.post('/take', { id: a });
+  await s.call('POST', '/take', { body: { id: a }, headers: { 'cf-connecting-ip': '198.51.100.1' } });
+  await s.call('POST', '/take', { body: { id: a }, headers: { 'cf-connecting-ip': '198.51.100.2' } });
   await s.post('/vote', { id: a, on: true }, u3);
   const mine = (await s.get('/mine', ann)).body;
   assert.deepEqual([mine.author, mine.owner], ['ann', false]);
@@ -215,6 +215,37 @@ test('мої зразки й прибирання свого', async (t) => {
   await s.post('/remove', { id: a }, ann);
   assert.deepEqual(ids(await s.get('/mine', ann)), [b]);
   assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM votes').get().n, 0);
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM useful').get().n, 0);
+});
+
+test('«Взяли»: раз на добу від людини, адреси не зберігаються, tidy прибирає старе', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const u3 = await s.login(3);
+  const a = (await s.post('/share', doc(1), ann)).body.id;
+  const from = (ip, key) => s.call('POST', '/take', { body: { id: a }, key, headers: { 'cf-connecting-ip': ip } });
+  await from('203.0.113.7');
+  await from('203.0.113.7');
+  assert.equal(s.row(a).taken, 1, 'та сама адреса за добу — один раз');
+  await from('203.0.113.8');
+  assert.equal(s.row(a).taken, 2);
+  // Після входу рахується людина, а не адреса
+  await from('203.0.113.9', u3);
+  await from('203.0.113.10', u3);
+  assert.equal(s.row(a).taken, 3);
+  const rows = s.env.DB.db.prepare('SELECT * FROM takes').all();
+  assert.equal(rows.length, 3);
+  assert.doesNotMatch(JSON.stringify(rows), /203\.0\.113/, 'самих адрес у базі немає');
+  assert.ok(rows.every((x) => /^[0-9a-f]{32}$/.test(x.who)));
+  // Невідомий зразок не додає рядків
+  await s.post('/take', { id: crypto.randomUUID() });
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM takes').get().n, 3);
+  // Наступна доба — можна знову; позавчорашні рядки tidy видаляє
+  s.env.DB.db.prepare("UPDATE takes SET day = '2000-01-01'").run();
+  await from('203.0.113.7');
+  assert.equal(s.row(a).taken, 4);
+  await s.tidy();
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM takes').get().n, 1);
 });
 
 test('хто бачить зразок', async (t) => {
@@ -265,6 +296,72 @@ test('«Корисно»: голос від людини, без власних,
   assert.deepEqual((await s.post('/vote', { id: a, on: false }, u3)).body, { on: false, useful: 1 });
   assert.deepEqual((await s.post('/vote', { id: a, on: false }, u3)).body, { on: false, useful: 1 });
   assert.equal((await s.get(`/item/${a}`, u3)).body.voted, false);
+  assert.deepEqual(s.env.DB.db.prepare('SELECT item, n FROM useful').all().map((x) => ({ ...x })), [{ item: a, n: 1 }], 'лічильник іде разом із голосами');
+  // Зняти голос можна й тоді, коли зразок уже не в бібліотеці
+  s.env.DB.db.prepare("UPDATE items SET status = 'hold' WHERE id = ?").run(a);
+  assert.equal((await s.post('/vote', { id: a, on: true }, u3)).status, 404, 'новий голос — лише за опублікований');
+  assert.deepEqual((await s.post('/vote', { id: a, on: false }, u4)).body, { on: false, useful: 0 });
+  assert.equal(s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM useful').get().n, 0, 'без голосів рядка лічильника немає');
+  // Голоси зразка, якого вже немає в базі, прибирає tidy
+  s.env.DB.db.prepare("UPDATE items SET status = 'published' WHERE id = ?").run(a);
+  await s.post('/vote', { id: a, on: true }, u3);
+  s.env.DB.db.prepare('DELETE FROM items WHERE id = ?').run(a);
+  await s.tidy();
+  assert.deepEqual([s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM votes').get().n, s.env.DB.db.prepare('SELECT COUNT(*) AS n FROM useful').get().n], [0, 0]);
+});
+
+test('«Корисно»: блокування автора перераховує лічильники чужих зразків', async (t) => {
+  const s = fakeServer(t);
+  const ann = await s.login(2, 'ann');
+  const boss = await s.login(1, 'boss');
+  const [u3, u4] = [await s.login(3), await s.login(4)];
+  const a = (await s.post('/share', doc(1), ann)).body.id;
+  const b = (await s.post('/share', doc(2), u3)).body.id;
+  await s.post('/vote', { id: a, on: true }, u4);
+  await s.post('/vote', { id: b, on: true }, u4);
+  await s.post('/vote', { id: b, on: true }, ann);
+  assert.equal((await s.get(`/item/${b}`)).body.useful, 2);
+  assert.equal((await s.post('/decide', { id: a, action: 'block' }, boss)).status, 200);
+  assert.equal((await s.get(`/item/${b}`)).body.useful, 1);
+  assert.deepEqual(s.env.DB.db.prepare('SELECT item, n FROM useful').all().map((x) => ({ ...x })), [{ item: b, n: 1 }]);
+});
+
+test('список: до 90 видів у фільтрі, у D1 — до 100 параметрів', async (t) => {
+  const s = fakeServer(t);
+  s.seed({ type: 't5' });
+  const types = (n) => Array.from({ length: n }, (_, i) => `t${i}`).join(',');
+  const ok = await s.get(`/list?${new URLSearchParams({ type: types(90), label: 'НАК', since: '1', sort: 'useful', after: `0.1.${crypto.randomUUID()}` })}`);
+  assert.equal(ok.status, 200, ok.body.error);
+  assert.equal((await s.get(`/list?type=${types(90)}`)).body.items.length, 1);
+  const many = await s.get(`/list?type=${types(91)}`);
+  assert.deepEqual([many.status, many.body.error], [400, 'Забагато видів у фільтрі: до 90.']);
+  // Повтори не рахуються
+  assert.equal((await s.get(`/list?type=${`${types(90)},${types(90)}`}`)).status, 200);
+  // Обставини перевірок поводяться як D1
+  assert.throws(() => s.env.DB.prepare('SELECT 1').bind(...Array(101).fill(1)), /too many/);
+});
+
+test('список: порядки «популярні» й «нові» йдуть індексом', async (t) => {
+  const s = fakeServer(t);
+  for (let n = 0; n < 5; n += 1) s.seed({ taken: n });
+  // Справжні запити сторінок: план кожного — за індексом, без окремого сортування
+  const seen = [];
+  const prepare = s.env.DB.prepare;
+  s.env.DB.prepare = (sql) => { seen.push(sql); return prepare(sql); };
+  const plan = async (query) => {
+    seen.length = 0;
+    const first = await s.get(`/list?${query}&limit=2`);
+    await s.get(`/list?${query}&limit=2&after=${first.body.next}`);
+    const sql = seen.filter((x) => x.includes('ORDER BY')).at(-1);
+    const args = Array(sql.split('?').length - 1).fill(1);
+    return s.env.DB.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((x) => x.detail).join('\n');
+  };
+  const popular = await plan('sort=popular');
+  assert.match(popular, /items_popular/);
+  assert.doesNotMatch(popular, /TEMP B-TREE/);
+  const fresh = await plan('sort=new');
+  assert.match(fresh, /items_new/);
+  assert.doesNotMatch(fresh, /TEMP B-TREE/);
 });
 
 test('список: без параметрів — як для 1.1.0; сторінки, порядок і фільтри', async (t) => {
@@ -355,7 +452,7 @@ test('обмеження запитів і збої', async (t) => {
   assert.deepEqual([r.status, r.body.error], [429, 'Забагато запитів. Зачекайте хвилину.']);
   limit.reset();
   // Внутрішня помилка не показує подробиць
-  s.env.DB.exec('DROP TABLE votes');
+  s.env.DB.exec('DROP TABLE useful');
   const e = await s.get('/list');
   assert.deepEqual([e.status, e.body.error], [500, 'Бібліотека тимчасово не працює. Спробуйте пізніше.']);
   delete s.env.SESSION_KEY;

@@ -14,7 +14,8 @@ export function d1() {
     const q = db.prepare(sql);
     const named = /\?\d/.test(sql) ? [Object.fromEntries(args.map((v, i) => [`?${i + 1}`, v]))] : args;
     return {
-      bind: (...xs) => query(sql, xs),
+      // Як у D1: не більше 100 параметрів у запиті
+      bind: (...xs) => { if (xs.length > 100) throw new Error('D1: too many SQL variables'); return query(sql, xs); },
       all: async () => ({ results: q.all(...named).map((x) => ({ ...x })) }),
       first: async () => { const x = q.get(...named); return x ? { ...x } : null; },
       run: async () => ({ meta: { changes: Number(q.run(...named).changes) } }),

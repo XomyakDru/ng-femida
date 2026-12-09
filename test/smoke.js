@@ -246,6 +246,40 @@ async function run() {
   await js("await UI.go('settings')");
   assert.equal(await js("return document.querySelector('[data-numwarn]')"), null, 'без пропусків попередження немає');
 
+  // Таблиці для Excel: журнал і справи — у папку з документами
+  const csvDir = path.join(dir, 'docs', 'Феміда NG');
+  const csv = async (start) => {
+    for (let i = 0; i < 100; i += 1) {
+      const f = fs.existsSync(csvDir) && fs.readdirSync(csvDir).find((x) => x.startsWith(start) && x.endsWith('.csv'));
+      if (f) return fs.readFileSync(path.join(csvDir, f), 'utf8');
+      await wait(50);
+    }
+    throw new Error(`Не дочекалися таблиці: ${start}`);
+  };
+  await js("await UI.go('journal')");
+  await click('[data-csv]');
+  assert.match(await csv('Журнал'), /^\uFEFFНомер;Дата;.*\r\nВИР-001;/s);
+  await until("document.querySelector('#toasts').textContent.includes('Вивантажено рядків: 1')", 'журнал вивантажено');
+  await js("await UI.go('cases')");
+  await click('[data-csv]');
+  assert.match(await csv('Судові справи'), /Обвинувачення Петра Умовного за ч\. 1 ст\. 5 КК;/);
+  // Кадри: дві догани судді, історія й аудит
+  for (const violation of ['Запізнення на засідання', 'Неявка без поважної причини']) {
+    await call('sign', { type: 'hr_reprimand', input: { person: { name: 'Орест Взірець', passport: '101' }, from: 'judge', kind: 'written', had: 0, violation }, force: true });
+  }
+  await js("await UI.go('staff')");
+  await until("document.querySelector('[data-key]')?.textContent.includes('догани: 2')", 'кадри');
+  assert.match(await js("return document.querySelector('[data-audit]').textContent"), /оголошена, коли ще не знята догана/);
+  await shot('32-staff');
+  await click('[data-key]');
+  await until("document.querySelectorAll('button.entry[data-doc]').length === 2", 'історія людини');
+  await shot('33-staff-person');
+  await click('button.entry[data-doc]');
+  await until("document.querySelector('.doc .top h2')", 'догана з історії');
+  await js("await UI.go('staff')");
+  await click('[data-csv]');
+  assert.match(await csv('Кадри'), /\r\nОрест Взірець;101;Суддя першої інстанції;;[^;]+, [^;]+;2;/);
+
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
   const net = session.fromPartition('send').protocol;
   let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };

@@ -124,6 +124,8 @@
     q.oninput = draw;
     sel.onchange = draw;
     draw();
+    $('.head', root).insertAdjacentHTML('beforeend', UI.csvButton());
+    UI.wireCsv(root, 'journal');
   };
 
   // ───────── документ ─────────
@@ -214,9 +216,10 @@
     const rows = (ogp ? UI.state.pcases : UI.state.cases).slice().sort((a, b) => b.createdAt - a.createdAt);
     const add = `<button class="btn pri" data-new>${UI.icon('plus')}Нова справа</button>`;
     const modal = ogp ? UI.pcaseModal : UI.caseModal;
-    root.innerHTML = `${head(ogp ? 'Справи прокуратури' : 'Судові справи', ogp ? 'Матеріали від силових структур. На рішення — 48 годин від прийняття.' : 'Ухвали, вироки й рішення беруть зі справи номер, сторони та засідання.', rows.length ? add : '')}
+    root.innerHTML = `${head(ogp ? 'Справи прокуратури' : 'Судові справи', ogp ? 'Матеріали від силових структур. На рішення — 48 годин від прийняття.' : 'Ухвали, вироки й рішення беруть зі справи номер, сторони та засідання.', rows.length ? `${UI.csvButton()}${add}` : '')}
       ${rows.length ? '<div class="tools"><input type="search" placeholder="Номер, назва або сторона" aria-label="Пошук"></div><div class="list"></div>' : empty('Справ ще немає', ogp ? 'Додайте справу, щоб стежити за строком і прив’язувати до неї документи.' : 'Додайте справу — і її можна буде обрати в ухвалі, вироку чи рішенні.', add)}`;
     $('[data-new]', root).onclick = async () => { if (await modal()) { await UI.refresh(); UI.redraw(); } };
+    UI.wireCsv(root, 'cases');
     const box = $('.list', root);
     if (!box) return;
     const q = $('input', root);

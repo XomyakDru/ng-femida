@@ -8,10 +8,12 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, clean, normPassport, PASSPORT_RE, now, scrub } = require('./engine/util');
+const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
+const { buildRegistry, stateText } = require('./engine/registry');
+const { toCsv } = require('./engine/csv');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
 const { createLibrary } = require('./library');
@@ -133,6 +135,37 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
 
+  // ---------- кадровий реєстр і таблиці ----------
+  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now() });
+  const TABLES = {
+    journal: () => ({
+      name: 'Журнал', head: ['Номер', 'Дата', 'Вид документа', 'Назва', 'Підписав', 'Стан', 'Код перевірки', 'Строк', 'Анулювання'],
+      rows: sideRows('docs').sort((a, b) => b.publishedAt - a.publishedAt).map((d) => [
+        d.regNo, when(d.publishedAt), BY_KEY[d.type]?.title ?? '', d.title, d.signerName, d.status === 'annulled' ? 'анульовано' : 'чинний', d.verify ?? '',
+        d.due ? `${d.done ? 'виконано' : 'до'} ${when(d.due)}` : '', d.annul ? `${d.annul.docNo}: ${d.annul.reason}` : '',
+      ]),
+    }),
+    registry: () => ({
+      name: 'Кадри', head: ['Ім’я та прізвище', 'Паспорт', 'Посада', 'Стан', 'Чинні догани', 'Бали стягнень', 'Звільнено документом', 'Подій', 'Остання подія', 'Зауваження аудиту'],
+      rows: staff().rows.map((r) => [r.name, r.passport, r.position, stateText(r), r.reprimands.map((x) => x.regNo).join(', '), String(r.points).replace('.', ','), r.dismissedBy ?? '', r.events, when(r.last), r.issues]),
+    }),
+    cases: () => {
+      const docNo = (c) => (c.docs ?? []).map((id) => store.get('docs', id)?.regNo).filter(Boolean).join(', ');
+      if (settings().side === 'ogp') {
+        return {
+          name: 'Справи прокуратури', head: ['Номер', 'Назва', 'Від кого', 'Прийнято', 'Стан', 'Документи'],
+          rows: store.list('pcases').slice().sort((a, b) => b.createdAt - a.createdAt).map((c) => [c.no, c.title, c.from, when(c.receivedAt), PSTATUS[c.status] ?? '', docNo(c)]),
+        };
+      }
+      return {
+        name: 'Судові справи', head: ['Номер', 'Назва', 'Вид', 'Стан', 'Позивач / обвинувач', 'Відповідач / обвинувачений', 'Засідання', 'Суддя', 'Документи'],
+        rows: store.list('cases').slice().sort((a, b) => b.createdAt - a.createdAt).map((c) => [
+          c.no ?? '', c.title, KINDS[c.kind] ?? '', STATUS[c.status] ?? '', c.plaintiff?.name ?? '', c.defendant?.name ?? '', c.hearing?.at ? when(c.hearing.at) : '', c.judgeName ?? '', docNo(c),
+        ]),
+      };
+    },
+  };
+
   const actions = {
     state() {
       const s = settings();
@@ -228,6 +261,25 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     saveNumbering: ({ rows }) => docs.saveNumbering(rows),
     numberingIssues: () => docs.numberingIssues(),
     setDone: ({ id, done }) => docs.setDone(id, done),
+
+    // ---------- кадровий реєстр ----------
+    registry() { const { rows, audit } = staff(); return { people: rows, audit }; },
+    registryPerson({ key }) {
+      const p = staff().persons.get(String(key ?? ''));
+      must(p, 'Цієї людини в кадровому реєстрі немає.');
+      return p;
+    },
+    /** Таблиця для Excel у папку з документами: what = journal | registry | cases. */
+    exportCsv({ what }) {
+      must(TABLES[what], 'Невідома таблиця.');
+      const { name, head, rows } = TABLES[what]();
+      const file = path.join(exportDir(), fileName(`${name} — ${SIDES[settings().side]?.name ?? ''} ${day(now())}`) + '.csv');
+      try { fs.writeFileSync(file, toCsv(head, rows)); } catch (e) {
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) fail('Файл відкритий в іншій програмі. Закрийте його в Excel і спробуйте ще раз.');
+        throw e;
+      }
+      return { file, count: rows.length };
+    },
 
     // ---------- файли ----------
     async savePng({ id }) {

@@ -20,6 +20,8 @@ const MAX_TEXT = 30000;
 const RETRY = 3;
 // Звіти про проблеми: усім разом за добу й найбільші розміри полів
 const PROBLEMS = 100;
+// Від однієї людини (чи адреси) за добу
+const PROBLEMS_EACH = 3;
 const PROBLEM = { text: 2000, error: 300, contact: 100 };
 const TELEGRAM_OFF = 'Звіти через сервер зараз не приймаються. Скористайтеся формою на GitHub.';
 // Пакет правил: рядок JSON до 200 000 знаків (як приймає застосунок); у тілі запиту він ще й екранований
@@ -174,7 +176,24 @@ async function take(env, { id }, req) {
 const lines = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => clean(x, max)).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max).toWellFormed();
 const today = () => new Date(Date.now()).toISOString().slice(0, 10);
 
-/** Звіт іде розробникові в Telegram і ніде не зберігається. Вхід не потрібен; з ним додається ім’я в Discord. */
+// Рамка між рядками, які склав сервер, і текстом людини
+const RULE = '────────────';
+// Найбільша довжина повідомлення в Telegram
+const TELEGRAM_MAX = 4096;
+// Хто надсилає: відбиток входу, а без входу — відбиток адреси (самої адреси не зберігаємо), як у «Взяли»
+const sender = async (env, req) => {
+  const me = await session(env, req).catch(() => null);
+  return me ? me.who : (await sign(env, `ip:${req.headers.get('cf-connecting-ip') ?? ''}`)).slice(0, 32);
+};
+// Місце в лічильнику за добу: true — зайнято; повернути — коли Telegram не прийняв
+const takeSlot = async (env, sql, args) => changed(env.DB.prepare(sql).bind(...args));
+const giveBack = (env, sql, args) => env.DB.prepare(sql).bind(...args).run().catch(() => {});
+
+/**
+ * Звіт іде розробникові в Telegram і ніде не зберігається. Вхід не потрібен, імен не додаємо: зв’язок — лише те, що людина вписала сама.
+ * Спершу рядки, які склав сервер (версія, система, помилка — кожен в один рядок), далі рамка, «Текст:» і текст людини, у якому кожен рядок
+ * позначено «│», тож видати себе за рядок сервера він не може; останній — контакт.
+ */
 async function problem(env, body, req) {
   must(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID, TELEGRAM_OFF, 503);
   const text = lines(body.text, PROBLEM.text);
@@ -183,24 +202,33 @@ async function problem(env, body, req) {
   const os = clean(body.os, 80);
   const error = clean(body.error, PROBLEM.error);
   const contact = clean(body.contact, PROBLEM.contact);
-  const me = await session(env, req).catch(() => null);
-  // Лічильник за добу: лише кількість, без тексту й адрес
-  const counted = await changed(env.DB.prepare('INSERT INTO problems (day, n) VALUES (?1, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1 WHERE n < ?2').bind(today(), PROBLEMS));
-  must(counted, 'Сьогодні звітів уже забагато. Спробуйте завтра або скористайтеся формою на GitHub.', 429);
+  const who = await sender(env, req);
+  const day = today();
+  // Лічильники за добу: лише кількість, без тексту й адрес. Місце займається до надсилання й повертається, якщо Telegram не прийняв
+  const mine = [day, who, PROBLEMS_EACH];
+  must(await takeSlot(env, 'INSERT INTO problem_senders (day, who, n) VALUES (?1, ?2, 1) ON CONFLICT (day, who) DO UPDATE SET n = n + 1 WHERE n < ?3', mine),
+    `Сьогодні ви вже надіслали ${PROBLEMS_EACH} повідомлення. Спробуйте завтра або скористайтеся формою на GitHub.`, 429);
+  const release = () => Promise.all([
+    giveBack(env, 'UPDATE problem_senders SET n = n - 1 WHERE day = ? AND who = ? AND n > 0', [day, who]),
+    giveBack(env, 'UPDATE problems SET n = n - 1 WHERE day = ? AND n > 0', [day]),
+  ]);
+  if (!(await takeSlot(env, 'INSERT INTO problems (day, n) VALUES (?1, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1 WHERE n < ?2', [day, PROBLEMS]))) {
+    await giveBack(env, 'UPDATE problem_senders SET n = n - 1 WHERE day = ? AND who = ? AND n > 0', [day, who]);
+    must(false, 'Сьогодні звітів уже забагато. Спробуйте завтра або скористайтеся формою на GitHub.', 429);
+  }
   // Звичайний текст без parse_mode: розмітка з тексту людини не спрацює
-  const message = [
-    `Феміда NG ${version || '?'} · ${os || '?'}`,
-    `Помилка: ${error || 'немає'}`,
-    '',
-    text,
-    '',
-    `Зв’язок: ${contact || 'не вказано'}`,
-    ...(me ? [`Discord: ${me.author}`] : []),
-  ].join('\n');
+  const head = [`Феміда NG ${version || '?'} · ${os || '?'}`, `Помилка: ${error || 'немає'}`, RULE, 'Текст:'];
+  const tail = [RULE, `Зв’язок: ${contact || 'не вказано'}`];
+  const room = TELEGRAM_MAX - [...head, ...tail].join('\n').length - 2;
+  const quoted = text.split('\n').map((x) => (x ? `│ ${x}` : '│')).join('\n').slice(0, room).toWellFormed();
+  const message = [...head, quoted, ...tail].join('\n');
   const r = await fetch(`${env.TELEGRAM_API || 'https://api.telegram.org'}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: message, link_preview_options: { is_disabled: true } }),
   }).catch(() => null);
-  must(r?.ok, 'Не вдалося передати повідомлення розробникові. Спробуйте ще раз за кілька хвилин.', 502);
+  if (!r?.ok) {
+    await release();
+    must(false, 'Не вдалося передати повідомлення розробникові. Спробуйте ще раз за кілька хвилин.', 502);
+  }
   return {};
 }
 
@@ -294,6 +322,7 @@ export async function tidy(env, review) {
   const t = Date.now();
   await env.DB.prepare("DELETE FROM items WHERE at < ? AND status IN ('gone', 'rejected')").bind(t - 7 * DAY).run();
   await env.DB.prepare('DELETE FROM problems WHERE day < ?').bind(new Date(t - 7 * DAY).toISOString().slice(0, 10)).run();
+  await env.DB.prepare('DELETE FROM problem_senders WHERE day < ?').bind(new Date(t - 2 * DAY).toISOString().slice(0, 10)).run();
   await env.DB.prepare('DELETE FROM takes WHERE day < ?').bind(new Date(t - 2 * DAY).toISOString().slice(0, 10)).run();
   // Голоси й лічильники зразків, яких у базі вже немає
   await env.DB.batch([
@@ -306,33 +335,69 @@ export async function tidy(env, review) {
 
 // ---------- пакет правил ----------
 // Сервер підпис не ставить (закритого ключа в нього немає) і лише зберігає підписаний власником пакет.
-// Справжність перевіряє застосунок своїм вбудованим ключем; RULES_PUBLIC_KEY тут — лише щоб не прийняти помилковий файл.
+// Справжність перевіряє застосунок своїм вбудованим ключем; RULES_PUBLIC_KEY — той самий ключ на сервері, щоб не прийняти помилковий файл.
+// Прибраний пакет лишається рядком без тексту: його id зайнятий, і новий пакет має бути новішим (застосунки, що вже взяли прибраний, інакше не оновляться)
 const RULES_ID = /^(\d{4})-(\d{2})-(\d{2})(?:\.(\d{1,3}))?$/;
 const rulesOrder = (id) => { const m = id.match(RULES_ID); return [`${m[1]}${m[2]}${m[3]}`, Number(m[4] ?? 0)]; };
 const newer = (a, b) => { const [x, y] = [rulesOrder(a), rulesOrder(b)]; return x[0] === y[0] ? x[1] > y[1] : x[0] > y[0]; };
+/** Дата з id пакета (мс, UTC) або NaN, якщо такого дня немає (2026-02-30). */
+const rulesDate = (id) => {
+  const [, y, mo, d] = id.match(RULES_ID).map(Number);
+  const t = Date.UTC(y, mo - 1, d);
+  const x = new Date(t);
+  return x.getUTCFullYear() === y && x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? t : NaN;
+};
 const NO_CONTENT = Symbol('204');
+const RULES_KEY_FORMAT = /^[A-Za-z0-9+/]{43}=$/;
+const NO_RULES_KEY = 'Пакети правил не приймаються: на сервері не задано секрет RULES_PUBLIC_KEY (відкритий ключ, який надрукував sign-rules.mjs --init).';
+const BAD_RULES_KEY = 'Секрет RULES_PUBLIC_KEY має бути відкритим ключем Ed25519: 44 знаки base64, як його надрукував sign-rules.mjs --init.';
+// Розібраний ключ: перевіряється й імпортується один раз на рядок ключа
+const rulesKeys = new Map();
+
+function rulesKey(env) {
+  const raw = env.RULES_PUBLIC_KEY;
+  must(raw, NO_RULES_KEY, 503);
+  if (!rulesKeys.has(raw)) {
+    const bytes = RULES_KEY_FORMAT.test(raw) ? Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)) : null;
+    rulesKeys.set(raw, bytes?.length === 32 ? crypto.subtle.importKey('raw', bytes, { name: 'Ed25519' }, false, ['verify']).catch(() => null) : Promise.resolve(null));
+  }
+  return rulesKeys.get(raw);
+}
 
 async function rulesNow(env) {
-  const x = await env.DB.prepare('SELECT body, sig, id, at FROM rules ORDER BY at DESC LIMIT 1').first();
+  const x = await env.DB.prepare("SELECT body, sig, id, at FROM rules WHERE body != '' ORDER BY at DESC LIMIT 1").first();
   return x ? { pack: x.body, sig: x.sig, id: x.id, at: x.at } : NO_CONTENT;
 }
 
-async function signedBy(key, text, sig) {
+async function signedBy(pub, text, sig) {
   try {
-    const pub = await crypto.subtle.importKey('raw', Uint8Array.from(atob(key), (c) => c.charCodeAt(0)), { name: 'Ed25519' }, false, ['verify']);
     return await crypto.subtle.verify('Ed25519', pub, Uint8Array.from(atob(sig), (c) => c.charCodeAt(0)), enc.encode(text));
   } catch {
     return false;
   }
 }
 
-async function rulesPut(env, { pack, sig }) {
+/** Прибрати пакет: GET /rules знову віддає попередній (застосунки, що вже взяли прибраний, тримають його до новішого). */
+async function rulesRemove(env, id) {
+  must(typeof id === 'string' && RULES_ID.test(id), 'Вкажіть id пакета, який прибрати: на кшталт 2026-12-09.');
+  must(await changed(env.DB.prepare("UPDATE rules SET body = '', sig = '' WHERE id = ? AND body != ''").bind(id)), `Пакета ${id} на сервері немає.`, 404);
+  const now = await rulesNow(env);
+  return { removed: id, id: now === NO_CONTENT ? '' : now.id };
+}
+
+async function rulesPut(env, body) {
+  if (body.remove !== undefined) return rulesRemove(env, body.remove);
+  const { pack, sig } = body;
+  const pub = await rulesKey(env);
+  must(pub, BAD_RULES_KEY, 503);
   must(typeof pack === 'string' && pack.length <= MAX_RULES, 'Пакет правил порожній або завеликий.');
   must(typeof sig === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(sig), 'Немає підпису пакета.');
   let p = null;
   try { p = JSON.parse(pack); } catch { /* пояснення нижче */ }
-  must(isObject(p) && p.v === 1 && typeof p.id === 'string' && RULES_ID.test(p.id), 'Це не пакет правил версії 1 з id на кшталт 2026-12-09.');
-  if (env.RULES_PUBLIC_KEY) must(await signedBy(env.RULES_PUBLIC_KEY, pack, sig), 'Підпис не підходить до ключа RULES_PUBLIC_KEY.');
+  must(isObject(p) && p.v === 1 && typeof p.id === 'string' && RULES_ID.test(p.id) && !Number.isNaN(rulesDate(p.id)), 'Це не пакет правил версії 1 з id на кшталт 2026-12-09.');
+  // id — дата випуску: з майбутнього (більше ніж на добу, з огляду на часові пояси) його не зможе перевершити жоден наступний пакет
+  must(rulesDate(p.id) <= Date.now() + DAY, `id ${p.id} — дата з майбутнього. Поставте сьогоднішню дату.`);
+  must(await signedBy(pub, pack, sig), 'Підпис не підходить до ключа RULES_PUBLIC_KEY.');
   const last = await env.DB.prepare('SELECT id FROM rules ORDER BY at DESC LIMIT 1').first();
   // Застосунок старіший пакет не бере, тож і тут: повернути зміни — новим пакетом із новим id
   must(!last || newer(p.id, last.id), `Потрібен id, новіший за ${last?.id}.`, 409);

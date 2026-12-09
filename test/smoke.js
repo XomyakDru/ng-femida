@@ -304,10 +304,13 @@ async function run() {
   await js("await UI.go('settings')");
   await click('[data-a=report]');
   await fill('.box [name=text]', 'Звіт через сервер бібліотеки');
+  // Помилка, що сталася вже після відкриття вікна, у звіт не потрапляє: надсилається показане
+  const later = await js("return femida.call('renumber', { id: 'немає', regNo: 'А-1' })");
+  assert.ok(later.ok === false && later.error !== 'Впишіть номер.', later.error);
   await click('.box [data-ok]');
   await until("document.querySelector('#toasts').textContent.includes('Дякуємо! Повідомлення надіслано.')", 'звіт надіслано');
   assert.equal(cloud.telegram.sent.length, 1);
-  assert.match(cloud.telegram.sent[0].text, /^Феміда NG \d[\w.-]* · .+\nПомилка: .+\n\nЗвіт через сервер бібліотеки\n\nЗв’язок: не вказано$/);
+  assert.match(cloud.telegram.sent[0].text, /^Феміда NG \d[\w.-]* · .+\nПомилка: Впишіть номер\.\n─+\nТекст:\n│ Звіт через сервер бібліотеки\n─+\nЗв’язок: не вказано$/);
   assert.equal(cloud.telegram.sent[0].parse_mode, undefined);
   const realOpen = shell.openExternal;
   shell.openExternal = async (url) => { const q = new URL(url).searchParams; assert.equal(q.get('scope'), 'identify'); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };

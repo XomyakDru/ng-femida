@@ -146,8 +146,10 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const everyone = () => [
     ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
+  // Помилка для звіту: без імен, пошти, посилань і шляхів
+  const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
   const problemInfo = () => ({
-    version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}`, error: scrub(hide(everyone())(lastError())),
+    version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}`, error: scrubError(lastError()),
   });
 
   // ---------- кадровий реєстр і таблиці ----------
@@ -493,7 +495,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     /** Що піде разом із текстом людини: версія, система й остання помилка без імен, посилань і шляхів. Тексти документів не надсилаються. */
     problemInfo,
     /** Розробникові в Telegram через сервер бібліотеки; сервер недоступний — форма на GitHub з тим самим. */
-    reportProblem: ({ text, contact }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: problemInfo(), text, contact }),
+    // error — та помилка, яку показало вікно, коли відкрилося (а не та, що сталася після): надсилається рівно показане, ще раз очищене
+    reportProblem: ({ text, contact, error }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: { ...problemInfo(), error: scrubError(error) }, text, contact }),
   };
   return { actions, scheduler, rules };
 }

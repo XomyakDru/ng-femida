@@ -95,8 +95,9 @@ class Docs {
   }
 
   def(type) {
-    const def = BY_KEY[type];
-    must(!def || type === 'act' || !def.hidden || !rules.current()?.types[type]?.disabled, 'Цей вид документа вимкнено пакетом правил: його більше не видають.');
+    const def = Object.hasOwn(BY_KEY, type) ? BY_KEY[type] : null;
+    const off = rules.current()?.types;
+    must(!def || type === 'act' || !def.hidden || !(off && Object.hasOwn(off, type) && off[type].disabled), 'Цей вид документа вимкнено пакетом правил: його більше не видають.');
     must(def && this.canIssue(def), 'Цей документ ваша посада не видає.');
     return def;
   }

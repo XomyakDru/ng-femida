@@ -35,7 +35,7 @@ const signed = (pack, privateKey) => {
 
 const PACK = {
   v: 1,
-  id: '2026-12-09',
+  id: '2026-12-10',
   notes: 'Перевірка',
   positions: {
     udo_head: { title: 'Начальник УДО', titleGen: 'Начальника УДО' },
@@ -54,7 +54,7 @@ test.afterEach(() => rules.reset());
 
 test('перевірка пакета: правильний, невідоме пропускається, помилка відкидає весь пакет', () => {
   const { pack, warnings } = rules.check({ ...PACK, future: 1, positions: { ...PACK.positions, nobody: { title: 'X' } }, types: { ...PACK.types, post_inspect: { fields: { kind: { options: ['a'] }, zzz: { label: 'x' } } } } });
-  assert.equal(pack.id, '2026-12-09');
+  assert.equal(pack.id, '2026-12-10');
   assert.deepEqual(pack.positions.udo_head, { title: 'Начальник УДО', gen: 'Начальника УДО' });
   assert.deepEqual(pack.types.doruch, { disabled: true });
   assert.equal(pack.types.post_inspect, undefined, 'від виду перевірки залежить код: список не змінюється');
@@ -190,9 +190,9 @@ test('застосунок: бере новіший підписаний пак�
   assert.equal(await r.check(), false, 'той самий пакет');
 
   // Чужий, змінений і старіший — не беруться
-  s.body = signed({ ...PACK, id: '2026-12-10', positions: { udo_head: { title: 'Чужий' } } }, keys().privateKey);
+  s.body = signed({ ...PACK, id: '2026-12-11', positions: { udo_head: { title: 'Чужий' } } }, keys().privateKey);
   assert.equal(await r.check(), false);
-  s.body = { ...signed({ ...PACK, id: '2026-12-10' }, privateKey), pack: JSON.stringify({ ...PACK, id: '2026-12-10', positions: { udo_head: { title: 'Чужий' } } }) };
+  s.body = { ...signed({ ...PACK, id: '2026-12-11' }, privateKey), pack: JSON.stringify({ ...PACK, id: '2026-12-11', positions: { udo_head: { title: 'Чужий' } } }) };
   assert.equal(await r.check(), false);
   s.body = signed({ ...PACK, id: '2026-12-01' }, privateKey);
   assert.equal(await r.check(), false);
@@ -215,9 +215,9 @@ test('застосунок: бере новіший підписаний пак�
   assert.equal(restarted.load().id, '');
   s.body = signed(PACK, privateKey);
   assert.equal(await r.check(), false);
-  s.body = signed({ ...PACK, id: '2026-12-09.2', positions: { udo_head: { title: 'Очільник УДО' } } }, privateKey);
+  s.body = signed({ ...PACK, id: '2026-12-10.2', positions: { udo_head: { title: 'Очільник УДО' } } }, privateKey);
   assert.equal(await r.check(), true);
-  assert.equal(r.info().id, '2026-12-09.2');
+  assert.equal(r.info().id, '2026-12-10.2');
   assert.equal(POS.udo_head.title, 'Очільник УДО');
 
   // Пакет у файлі даних переживає збереження й читання; сміття відкидається
@@ -234,6 +234,52 @@ test('без вбудованого ключа застосунок на сер�
   assert.deepEqual(r.load(), { on: false, id: '', at: 0, notes: '' });
   assert.equal(await r.check(), false);
   assert.equal(s.calls, 0);
+});
+
+test('пакет, не новіший за випуск (BASE_ID), не діє — навіть збережений до оновлення', async () => {
+  const { privateKey, pub } = keys();
+  assert.match(rules.BASE_ID, /^\d{4}-\d{2}-\d{2}$/);
+  for (const id of [rules.BASE_ID, `${rules.BASE_ID}.0`, '2026-01-01']) assert.equal(rules.open(signed({ ...PACK, id }, privateKey), pub), null, id);
+  assert.equal(rules.open(signed({ ...PACK, id: `${rules.BASE_ID}.1` }, privateKey), pub).pack.id, `${rules.BASE_ID}.1`);
+
+  // Збережений до оновлення старий пакет: після запуску не діє, новіший із сервера береться
+  const store = new Store();
+  const old = signed({ ...PACK, id: rules.BASE_ID }, privateKey);
+  Object.assign(store.data.rules, { pack: old.pack, sig: old.sig, at: NOW });
+  const s = server();
+  const r = createRules({ store, url: 'http://library.test', request: s.request, key: pub });
+  assert.equal(r.load().id, '');
+  assert.equal(POS.udo_head.title, 'Керівник УДО');
+  s.body = old;
+  assert.equal(await r.check(), false, 'з сервера старий теж не береться');
+  s.body = signed({ ...PACK, id: `${rules.BASE_ID}.1` }, privateKey);
+  assert.equal(await r.check(), true);
+  assert.equal(r.info().id, `${rules.BASE_ID}.1`);
+});
+
+test('ключі на кшталт constructor у пакеті — невідомі, а не вбудовані властивості', () => {
+  const odd = ['constructor', 'hasOwnProperty', 'toString', '__proto__'];
+  const raw = JSON.parse(JSON.stringify({ ...PACK, types: {}, positions: {} }));
+  for (const k of odd) {
+    Object.defineProperty(raw.types, k, { value: { title: 'Х', disabled: true }, enumerable: true });
+    Object.defineProperty(raw.positions, k, { value: { title: 'Х' }, enumerable: true });
+  }
+  const { pack, warnings } = rules.check(raw);
+  assert.deepEqual([Object.keys(pack.types), Object.keys(pack.positions)], [[], []]);
+  for (const k of odd) assert.ok(warnings.some((w) => w.startsWith(`types.${k}`)), k);
+  // Навіть мимо перевірки apply їх не чіпає, а def() не бере вбудованих властивостей за вид
+  assert.ok(rules.apply({ id: '2026-12-10', positions: {}, types: { constructor: { title: 'Х', disabled: true } }, phrases: {} }));
+  assert.equal(typeof BY_KEY.constructor, 'function');
+  assert.equal(BY_KEY.constructor.hidden, undefined);
+  assert.throws(() => setup('pm').docs.def('constructor'), /ваша посада не видає/);
+  assert.throws(() => setup('pm').docs.def('hasOwnProperty'), /ваша посада не видає/);
+});
+
+test('фраза з «$&» і «$1» у пакеті потрапляє в текст дослівно', () => {
+  const to = 'Наказ діє з $& і $1 та $$ моменту.';
+  assert.ok(rules.apply(rules.check({ ...PACK, phrases: { inForce: to } }).pack));
+  const nak = setup('gp').docs.preview({ type: 'nak', input: { title: 'Про порядок', points: 'Перше' } }).doc;
+  assert.ok(nak.body.some((x) => x.includes(to)), nak.body.join('\n'));
 });
 
 test('приклад пакета з docs перевіряється без попереджень', () => {

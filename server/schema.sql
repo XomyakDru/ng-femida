@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS takes (item TEXT NOT NULL, who TEXT NOT NULL, day TEX
 CREATE INDEX IF NOT EXISTS takes_day ON takes (day);
 -- Звіти про проблеми: лише скільки надіслано за добу (UTC), без тексту
 CREATE TABLE IF NOT EXISTS problems (day TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;
+-- Скільки звітів надіслала за добу (UTC) одна людина — відбиток входу або адреси, самої адреси немає; старші за 2 доби видаляються
+CREATE TABLE IF NOT EXISTS problem_senders (day TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, who)) WITHOUT ROWID;
 -- Пакети правил застосунку (назви посад, видів документів, посилання на закони), підписані власником; діє найновіший за at
 CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, body TEXT NOT NULL, sig TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS rules_at ON rules (at);

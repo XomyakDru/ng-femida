@@ -381,7 +381,7 @@
           onOk: async (b) => {
             const text = $('[name=text]', b);
             if (text.value.replace(/\s/g, '').length < 5) { UI.toast('Опишіть, що сталося: від 5 знаків.', { bad: true }); text.focus(); return false; }
-            r = await UI.call('reportProblem', { text: text.value, contact: $('[name=contact]', b).value });
+            r = await UI.call('reportProblem', { text: text.value, contact: $('[name=contact]', b).value, error: info.error });
             return r !== undefined;
           },
         });

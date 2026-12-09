@@ -5,10 +5,11 @@ const OFFLINE = 'Бібліотека зараз недоступна. Пере�
 
 /** session: { get, set } — де зберігається вхід. */
 function createLibrary({ url, request, session }) {
-  async function ask(path, body, wait = 20000) {
+  /** anonymous — без входу: запит не несе сесії (звіт про проблему не має нести імені). */
+  async function ask(path, body, wait = 20000, { anonymous = false } = {}) {
     // 503 — сервера немає чи він недоступний: звіт про проблему тоді йде формою на GitHub
     must(url, 'У цій збірці бібліотеки немає.', 503);
-    const key = session.get();
+    const key = anonymous ? '' : session.get();
     let r;
     let data;
     try {
@@ -42,8 +43,8 @@ function createLibrary({ url, request, session }) {
     remove: (id) => ask('/remove', { id }),
     desk: () => ask('/desk'),
     decide: (x) => ask('/decide', x),
-    /** Звіт про проблему розробникові (у Telegram через сервер): { version, os, error, text, contact }. */
-    problem: (x) => ask('/problem', x),
+    /** Звіт про проблему розробникові (у Telegram через сервер): { version, os, error, text, contact }. Без сесії: імені Discord сервер не дізнається. */
+    problem: (x) => ask('/problem', x, 20000, { anonymous: true }),
   };
 }
 

@@ -10,6 +10,9 @@ const { TYPES, BY_KEY } = require('./doctypes');
 // Перед випуском: node server/tools/sign-rules.mjs --init і вставити сюди надрукований ключ.
 const RULES_KEY = '';
 
+// Дата цього випуску: пакети з id не новішим за неї складено для старішої версії, і все з них уже вбудовано (чи свідомо змінено).
+// Такий пакет не діє, навіть збережений до оновлення застосунку. Оновлюйте на дату кожного випуску.
+const BASE_ID = '2026-12-09';
 const MAX_PACK = 200000;
 const ID = /^(\d{4})-(\d{2})-(\d{2})(?:\.(\d{1,3}))?$/;
 // DER-префікс відкритого ключа Ed25519 (SPKI): далі 32 байти самого ключа
@@ -81,8 +84,8 @@ function check(raw) {
     const x = {};
     if (o.title !== undefined) x.title = str(o.title, MAX.title, `${at}.title`);
     if (o.titleGen !== undefined) x.gen = str(o.titleGen, MAX.gen, `${at}.titleGen`);
-    if (o.appointLaw !== undefined) { if (APPOINT[k]) x.appointLaw = str(o.appointLaw, MAX.law, `${at}.appointLaw`); else skip(`${at}.appointLaw`); }
-    if (o.delegateLaw !== undefined) { if (DELEGABLE[k]) x.delegateLaw = str(o.delegateLaw, MAX.law, `${at}.delegateLaw`); else skip(`${at}.delegateLaw`); }
+    if (o.appointLaw !== undefined) { if (Object.hasOwn(APPOINT, k)) x.appointLaw = str(o.appointLaw, MAX.law, `${at}.appointLaw`); else skip(`${at}.appointLaw`); }
+    if (o.delegateLaw !== undefined) { if (Object.hasOwn(DELEGABLE, k)) x.delegateLaw = str(o.delegateLaw, MAX.law, `${at}.delegateLaw`); else skip(`${at}.delegateLaw`); }
     for (const f of Object.keys(o)) if (!['title', 'titleGen', 'appointLaw', 'delegateLaw'].includes(f)) skip(`${at}.${f}`);
     if (Object.keys(x).length) out.positions[k] = x;
   }
@@ -90,7 +93,7 @@ function check(raw) {
   for (const [k, v] of Object.entries(p.types === undefined ? {} : obj(p.types, 'types'))) {
     const at = `types.${k}`;
     const o = obj(v, at);
-    const def = BY_KEY[k];
+    const def = Object.hasOwn(BY_KEY, k) ? BY_KEY[k] : null;
     if (!def || k === 'act') { skip(at, k === 'act' ? 'службовий вид' : undefined); continue; }
     const x = {};
     if (o.title !== undefined) x.title = str(o.title, MAX.title, `${at}.title`);
@@ -144,14 +147,18 @@ function publicKey(key) {
   try { return crypto.createPublicKey({ key: Buffer.concat([SPKI, raw]), format: 'der', type: 'spki' }); } catch { return null; }
 }
 
-/** Підписаний пакет { pack: рядок JSON, sig: base64 } → { pack, warnings } або null: підпис чужий, пакет пошкоджений. */
+/** Чи новіший пакет за цей випуск: старіший не діє (див. BASE_ID). */
+const fresh = (id) => compareIds(id, BASE_ID) > 0;
+
+/** Підписаний пакет { pack: рядок JSON, sig: base64 } → { pack, warnings } або null: підпис чужий, пакет пошкоджений чи не новіший за BASE_ID. */
 function open(signed, key = RULES_KEY) {
   const pub = publicKey(key);
   if (!pub || !isObject(signed) || typeof signed.pack !== 'string' || typeof signed.sig !== 'string') return null;
   if (signed.pack.length > MAX_PACK || !/^[A-Za-z0-9+/]{86}==$/.test(signed.sig)) return null;
   try {
     if (!crypto.verify(null, Buffer.from(signed.pack, 'utf8'), pub, Buffer.from(signed.sig, 'base64'))) return null;
-    return check(JSON.parse(signed.pack));
+    const got = check(JSON.parse(signed.pack));
+    return fresh(got.pack.id) ? got : null;
   } catch {
     return null;
   }
@@ -199,11 +206,11 @@ function apply(pack) {
   if (!pack) return false;
   try {
     for (const [k, x] of Object.entries(pack.positions ?? {})) {
-      if (!POS[k]) continue;
+      if (!Object.hasOwn(POS, k)) continue;
       if (x.title) POS[k].title = x.title;
       if (x.gen) POS[k].gen = x.gen;
-      if (x.appointLaw && APPOINT[k]) APPOINT[k].law = x.appointLaw;
-      if (x.delegateLaw && DELEGABLE[k]) DELEGABLE[k].law = x.delegateLaw;
+      if (x.appointLaw && Object.hasOwn(APPOINT, k)) APPOINT[k].law = x.appointLaw;
+      if (x.delegateLaw && Object.hasOwn(DELEGABLE, k)) DELEGABLE[k].law = x.delegateLaw;
     }
     // Назви посад у списках вибору (поле «Посада» тощо), якщо там стоїть вбудована назва
     for (const t of BASE.types) {
@@ -213,7 +220,7 @@ function apply(pack) {
       }
     }
     for (const [k, x] of Object.entries(pack.types ?? {})) {
-      const def = BY_KEY[k];
+      const def = Object.hasOwn(BY_KEY, k) ? BY_KEY[k] : null;
       if (!def || k === 'act') continue;
       if (x.title) def.title = x.title;
       if (x.law) def.law = x.law;
@@ -228,7 +235,7 @@ function apply(pack) {
       }
     }
     for (const [k, v] of Object.entries(pack.laws ?? {})) if (Object.hasOwn(text.L, k)) text.L[k] = v;
-    swaps = Object.entries(pack.phrases ?? {}).filter(([k]) => PHRASES[k]).map(([k, v]) => [PHRASES[k], v]);
+    swaps = Object.entries(pack.phrases ?? {}).filter(([k]) => Object.hasOwn(PHRASES, k)).map(([k, v]) => [PHRASES[k], v]);
     active = pack;
     return true;
   } catch {
@@ -237,8 +244,8 @@ function apply(pack) {
   }
 }
 
-/** Стандартні фрази в готовому тексті документа: вбудовані → з пакета. */
-const phrases = (s) => (swaps.length ? swaps.reduce((t, [from, to]) => t.replaceAll(from, to), s) : s);
+/** Стандартні фрази в готовому тексті документа: вбудовані → з пакета. Заміна — функцією, щоб «$&», «$1» у тексті пакета лишалися як є. */
+const phrases = (s) => (swaps.length ? swaps.reduce((t, [from, to]) => t.replaceAll(from, () => to), s) : s);
 const current = () => active;
 
-module.exports = { RULES_KEY, MAX_PACK, PHRASES, PackError, check, open, signPack, apply, reset, phrases, current, compareIds, idKey };
+module.exports = { RULES_KEY, BASE_ID, MAX_PACK, fresh, PHRASES, PackError, check, open, signPack, apply, reset, phrases, current, compareIds, idKey };

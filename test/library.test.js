@@ -212,12 +212,17 @@ test('звіт про проблему з застосунку: у Telegram че
   assert.equal(cloud.telegram.sent.length, 0);
 
   assert.deepEqual(await sendProblem({ library: lib, open, info, text: 'Не надсилає в канал https://discord.com/api/webhooks/1/abc\nВчора працювало', contact: '  @ann  ' }), { sent: true });
-  assert.equal(cloud.telegram.sent[0].text, 'Феміда NG 1.2.0 · Windows 10.0.26100 x64\nПомилка: Впишіть номер.\n\nНе надсилає в канал …\nВчора працювало\n\nЗв’язок: @ann');
+  assert.equal(cloud.telegram.sent[0].text, 'Феміда NG 1.2.0 · Windows 10.0.26100 x64\nПомилка: Впишіть номер.\n────────────\nТекст:\n│ Не надсилає в канал …\n│ Вчора працювало\n────────────\nЗв’язок: @ann');
   assert.deepEqual(opened, []);
-  // Після входу в бібліотеку — ще й ім’я в Discord
+  // Після входу в бібліотеку звіт усе одно йде без сесії: імені в Discord сервер не дізнається
   await lib.login('token-2-ann');
-  await sendProblem({ library: lib, open, info: { ...info, error: '' }, text: 'Друге повідомлення' });
-  assert.match(cloud.telegram.sent[1].text, /Помилка: немає\n[\s\S]*\nDiscord: ann$/);
+  const seen = [];
+  const watched = createLibrary({ url: 'http://library.test', request: (url, init) => { seen.push(init.headers); return request(url, init); }, session: { get: () => key, set: (v) => { key = v; } } });
+  await sendProblem({ library: watched, open, info: { ...info, error: '' }, text: 'Друге повідомлення' });
+  assert.match(cloud.telegram.sent[1].text, /Помилка: немає\n[\s\S]*\nЗв’язок: не вказано$/);
+  assert.doesNotMatch(cloud.telegram.sent[1].text, /Discord|ann/);
+  assert.equal(seen[0].Authorization, undefined);
+  assert.ok(key, 'вхід у бібліотеку лишився');
 
   // Telegram не прийняв: помилка видна, форма не відкривається
   cloud.telegram.down = true;

@@ -169,3 +169,30 @@ test('вивантаження в Excel: журнал, кадри, справи'
   assert.throws(() => actions.exportCsv({ what: 'people' }), /Невідома таблиця/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('звіт про проблему: надсилається та помилка, яку показало вікно, ще раз очищена', async () => {
+  const { store } = setup();
+  const app = { getPath: () => os.tmpdir(), getVersion: () => '1.2.0' };
+  let last = 'Впишіть номер.';
+  const sent = [];
+  const request = async (url, init) => {
+    if (!String(url).endsWith('/problem')) throw new Error('offline');
+    sent.push({ body: JSON.parse(init.body), auth: init.headers.Authorization });
+    return Response.json({});
+  };
+  const { actions } = createApi({ store, app, shell: {}, dialog: {}, window: () => null, notify: () => {}, changed: () => {}, lastError: () => last, request });
+  const shown = actions.problemInfo();
+  assert.equal(shown.error, 'Впишіть номер.');
+  // Поки вікно відкрите, сталася інша помилка — надсилається показана
+  last = 'Не вдалося виконати дію: Петро Новак, C:\\Users\\olga\\femida.json';
+  assert.deepEqual(await actions.reportProblem({ text: 'Не змінюється номер', error: shown.error }), { sent: true });
+  assert.equal(sent[0].body.error, 'Впишіть номер.');
+  assert.deepEqual([sent[0].body.version, sent[0].body.text], ['1.2.0', 'Не змінюється номер']);
+  assert.equal(sent[0].auth, undefined, 'без сесії бібліотеки');
+  // Те, що прийшло з вікна, очищається ще раз: імена, шляхи, пошта
+  await actions.reportProblem({ text: 'Друге повідомлення', error: 'Ольга Чернетка: D:\\docs\\x.pdf, olga@mail.test' });
+  assert.doesNotMatch(sent[1].body.error, /Ольга|Чернетка|docs|mail/);
+  // Вікно показало «немає» — помилка не надсилається
+  await actions.reportProblem({ text: 'Третє повідомлення' });
+  assert.equal(sent[2].body.error, '');
+});

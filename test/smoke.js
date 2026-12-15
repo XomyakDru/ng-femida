@@ -20,8 +20,8 @@ require('../src/main');
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 let wc;
 const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`, true);
-const until = async (code, what) => {
-  for (let i = 0; i < 100; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
+const until = async (code, what, ms = 5000) => {
+  for (let i = 0; i < ms / 50; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
   throw new Error(`Не дочекалися: ${what ?? code}`);
 };
 const click = async (sel) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`document.querySelector(${JSON.stringify(sel)}).click()`); };
@@ -460,7 +460,8 @@ async function run() {
   await js('await UI.refresh()');
   await click('[data-a=publish]');
   await click(`.dest[data-t="${own.id}"] [data-open]`);
-  await until("document.querySelector('#toasts').textContent.includes('Аркуші скопійовано')", 'канал відкрито');
+  // Аркуші малюються й копіюються через PowerShell, якому застосунок дає до 20 секунд: перший запуск на машині CI буває довгим
+  await until("document.querySelector('#toasts').textContent.includes('Аркуші скопійовано')", 'канал відкрито', 25000);
   assert.match(opened, /channels\/3{19}\/4{19}$/);
   const pasted = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-Command', '(Get-Clipboard -Format FileDropList).Count'], { encoding: 'utf8' });
   assert.equal(Number(pasted), pages);

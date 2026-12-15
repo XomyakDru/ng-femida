@@ -1,6 +1,6 @@
 // Ручне розташування на аркуші: зсуви, розміри й тексти окремих елементів, власні написи, додаткові аркуші.
 // Одиниця — піксель аркуша шириною 794 px. Чуже й пошкоджене відкидається.
-const { clean } = require('./util');
+const { clean, LONG } = require('./util');
 
 const KEY = /^[a-z][\w~]{0,23}$/i;
 const ALIGN = ['left', 'center', 'right', 'justify'];
@@ -14,9 +14,9 @@ function style(x, text) {
     bold: typeof x.bold === 'boolean' ? x.bold : undefined, italic: typeof x.italic === 'boolean' ? x.italic : undefined,
     color: /^#[0-9a-f]{6}$/i.test(x.color ?? '') ? x.color : undefined, hide: x.hide === true ? true : undefined,
   };
-  if (typeof x.text === 'string') out.text = text(clean(x.text, 12000));
+  if (typeof x.text === 'string') out.text = text(clean(x.text, LONG));
   // Початковий текст: за ним абзац упізнається, коли форма додає чи прибирає абзаци перед ним
-  if (typeof x.was === 'string') out.was = clean(x.was, 12000);
+  if (typeof x.was === 'string') out.was = clean(x.was, LONG);
   return out;
 }
 const tidy = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== 0));
@@ -31,7 +31,7 @@ function cleanLayout(raw, text = (s) => s) {
     if (Object.keys(v).some((y) => y !== 'was')) items[k] = v;
   }
   const extra = (Array.isArray(raw.extra) ? raw.extra : []).filter((x) => isObject(x) && KEY.test(x.id ?? '')).slice(0, 60)
-    .map((x) => ({ id: x.id, page: num(Math.round(x.page), 0, 99) ?? 0, x: num(x.x, -800, 794) ?? 0, y: num(x.y, -1100, 1123) ?? 0, ...tidy(style({ text: '', ...x, hide: false }, text)), text: text(clean(x.text, 12000)) }));
+    .map((x) => ({ id: x.id, page: num(Math.round(x.page), 0, 99) ?? 0, x: num(x.x, -800, 794) ?? 0, y: num(x.y, -1100, 1123) ?? 0, ...tidy(style({ text: '', ...x, hide: false }, text)), text: text(clean(x.text, LONG)) }));
   const add = num(Math.round(raw.add), 0, 20) ?? 0;
   return Object.keys(items).length || extra.length || add ? { items, extra, add } : null;
 }

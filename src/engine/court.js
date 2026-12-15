@@ -1,5 +1,5 @@
 // Справи: судові (номер «1-001/2026», засідання, стан) і прокурорські (матеріали від силових структур, строк 48 годин).
-const { now, H, must, clean, year, kyivParse } = require('./util');
+const { now, H, must, clean, year, kyivParse, LONG } = require('./util');
 
 const KINDS = {
   civil: 'Позовна заява (цивільна, трудова, майнова, до держави)',
@@ -63,7 +63,7 @@ class Court {
       court: input.court === 'appeal' ? 'appeal' : 'first', kind: input.kind, title, no: clean(input.no, 40).replace(/^№\s*/, '') || null,
       plaintiff: { name: clean(input.plaintiffName, 120), passport: clean(input.plaintiffPassport, 20), personId: input.prosecutorId || null },
       defendant: { name: defendant, passport: clean(input.defendantPassport, 20) }, accusedCount: Math.max(1, defendant.split(',').filter((x) => x.trim()).length),
-      status: STATUS[input.status] ? input.status : old?.status ?? 'filed', notes: clean(input.notes, 6000),
+      status: STATUS[input.status] ? input.status : old?.status ?? 'filed', notes: clean(input.notes, LONG),
       hearing: input.hearingAt ? { at: kyivParse(input.hearingAt), place: clean(input.hearingPlace, 200) } : null,
     };
     must(next.plaintiff.name, next.kind === 'criminal' ? 'Вкажіть сторону обвинувачення.' : 'Вкажіть позивача або заявника.');
@@ -83,7 +83,7 @@ class Court {
     must(title, 'Вкажіть назву або суть справи.');
     const next = {
       no: clean(input.no, 60), title, from: FROM.includes(input.from) ? input.from : 'інше', receivedAt: kyivParse(input.receivedAt) || old?.receivedAt || now(),
-      materials: clean(input.materials, 6000), status: PSTATUS[input.status] ? input.status : old?.status ?? 'review',
+      materials: clean(input.materials, LONG), status: PSTATUS[input.status] ? input.status : old?.status ?? 'review',
     };
     const c = old ? Object.assign(old, next) : this.store.insert('pcases', { ...next, docs: [] });
     this.store.save();
@@ -153,7 +153,7 @@ class Court {
       no: null, court: doc.fields.court === 'appeal' ? 'appeal' : 'first', kind: 'criminal', accusedCount: x.count,
       title: `Обвинувачення ${x.name}${x.articles ? ` за ${x.articles}` : ''} (${doc.regNo})`,
       plaintiff: { name: 'Офіс Генерального прокурора штату NG', passport: '', personId: me.id }, defendant: { name: x.name, passport: x.passport },
-      notes: clean(doc.fields.text, 6000), status: 'filed', hearing: null, docs: [doc.id], judgeId: null, judgeName: null,
+      notes: clean(doc.fields.text, LONG), status: 'filed', hearing: null, docs: [doc.id], judgeId: null, judgeName: null,
     });
   }
 }

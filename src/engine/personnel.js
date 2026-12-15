@@ -130,7 +130,7 @@ const PERSONNEL = [
       F.sel('to', 'На посаду', postOptions(POSTS.filter((v) => (APPOINT[post(v).position]?.act ?? 'УКЗ') !== 'УКЗ')), { req: true, allow: allowed(canAppoint) }),
       F.sel('from', 'Теперішня посада', postOptions(POSTS), { hint: 'Якщо вона не нижча за нову, у назві буде «Про переведення»' }),
       F.text('approvedBy', 'Письмове погодження — посада, ім’я', { hint: 'Потрібне для заступників УДО й КА, адвоката та судового секретаря (якщо призначає суддя першої інстанції)' }),
-      F.text('basis', 'Додаткова підстава у вступі', { max: 600, hint: 'Допишеться після посилання на закон' }),
+      F.text('basis', 'Додаткова підстава у вступі', { hint: 'Допишеться після посилання на закон' }),
       F.text('reason', 'Підстава'),
     ],
     validate: (f, a) => {
@@ -154,7 +154,7 @@ const PERSONNEL = [
       F.bool('second', 'Це друге усне зауваження (прирівнюється до письмової догани, ст. 24.1)', { showIf: { k: 'kind', v: 'remark' } }),
       F.num('had', 'Скільки балів доган уже є (0–3)', { min: 0, max: 3, value: 0 }),
       F.text('violation', 'Порушення', { req: true, suggest: VIOLATIONS }),
-      F.text('details', 'Обставини', { max: 600 }),
+      F.text('details', 'Обставини'),
     ],
     validate: (f, a) => {
       must(canDiscipline(a.eff, f.from), 'До цієї посади ви стягнень не застосовуєте.');
@@ -188,7 +188,7 @@ const PERSONNEL = [
   }),
   personnel({
     key: 'hr_suspend', title: 'Тимчасове відсторонення', law: 'ст. 13 Трудового кодексу; ст. 24, 26.2 Статуту ДВВ; ст. 27.1 Закону про адвокатуру', issuers: DISCIPLINE, deputies: ['mju'],
-    fields: [someone(), from(canSuspend), F.num('hours', 'Строк відсторонення, годин', { req: true, min: 1, max: 168, value: 72, hint: 'До 72 годин; Керівник Апарату Уряду — до 48; адвоката — до 7 днів' }), F.text('ground', 'Підстава', { req: true, max: 400 })],
+    fields: [someone(), from(canSuspend), F.num('hours', 'Строк відсторонення, годин', { req: true, min: 1, max: 168, value: 72, hint: 'До 72 годин; Керівник Апарату Уряду — до 48; адвоката — до 7 днів' }), F.text('ground', 'Підстава', { req: true })],
     validate: (f, a) => {
       const { position } = post(f.from);
       must(position !== 'judge', 'Суддю відсторонюють ухвалою Апеляційного суду (ст. 11.2 Закону про судоустрій): документ «Ухвала суду».');
@@ -206,7 +206,7 @@ const PERSONNEL = [
   personnel({
     key: 'hr_dismiss', title: 'Звільнення зі служби', law: 'ст. 12 Трудового кодексу; ст. 24–25 Статуту ДВВ; ст. 27.2 Закону про адвокатуру', issuers: DISCIPLINE.filter((k) => !['ka_head', 'gp_dep'].includes(k)), deputies: ['mju'],
     act: (f, a) => (purge(f) && ['judge', 'judge_appeal', 'gp'].includes(f.from) ? 'УКЗ' : actOf(a.signerPos)),
-    fields: [someone(), from(canDismiss), F.text('ground', 'Підстава', { req: true, max: 700, suggest: GROUNDS, hint: 'Оберіть зі списку або впишіть свою' })],
+    fields: [someone(), from(canDismiss), F.text('ground', 'Підстава', { req: true, suggest: GROUNDS, hint: 'Оберіть зі списку або впишіть свою' })],
     validate: (f, a) => {
       must(canDismiss(a.eff, f.from), 'Звільняє посадова особа, яка призначає на цю посаду, або Прем’єр-міністр / Віцепрем’єр-міністр.');
       const { position } = post(f.from);

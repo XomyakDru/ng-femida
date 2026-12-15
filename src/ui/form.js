@@ -26,7 +26,7 @@
   function control(f, v) {
     const val = v ?? '';
     switch (f.type) {
-      case 'area': return `<textarea data-v rows="${f.rows ?? 5}" maxlength="${f.max ?? 6000}">${esc(val)}</textarea>`;
+      case 'area': return `<textarea data-v rows="${f.rows ?? 5}"${f.max ? ` maxlength="${f.max}"` : ''}>${esc(val)}</textarea>`;
       case 'money':
       case 'num': return `<input data-v type="number" step="1" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''} value="${esc(val)}">`;
       case 'date': return `<input data-v type="date" max="2099-12-31" value="${esc(UI.localTime(v).slice(0, 10))}">`;
@@ -36,9 +36,9 @@
       case 'case': return `<span class="pick"><select data-v>${caseOpts(val)}</select><button type="button" class="btn" data-add title="Нова справа" aria-label="Нова справа">${UI.icon('plus')}</button></span>`;
       case 'citizen': return `<span class="duo"><input data-n placeholder="Ім’я та прізвище" maxlength="80" list="dl-people" value="${esc(v?.name)}"><input data-p placeholder="Паспорт" maxlength="20" inputmode="numeric" value="${esc(v?.passport)}"></span>`;
       default: {
-        if (!f.suggest) return `<input data-v maxlength="${f.max ?? 300}" value="${esc(val)}">`;
+        if (!f.suggest) return `<input data-v${f.max ? ` maxlength="${f.max}"` : ''} value="${esc(val)}">`;
         uid += 1;
-        return `<input data-v maxlength="${f.max ?? 300}" list="dl-${uid}" value="${esc(val)}"><datalist id="dl-${uid}">${f.suggest.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
+        return `<input data-v${f.max ? ` maxlength="${f.max}"` : ''} list="dl-${uid}" value="${esc(val)}"><datalist id="dl-${uid}">${f.suggest.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
       }
     }
   }
@@ -187,7 +187,7 @@
         <label class="f"><span class="l">Стан</span><select name="status">${UI.opts(Object.entries(status), c?.status ?? 'filed')}</select></label>
         <label class="f"><span class="l">Засідання призначено на</span><input name="hearingAt" type="datetime-local" max="2099-12-31T23:59" value="${esc(UI.localTime(c?.hearing?.at))}"></label>
         <label class="f"><span class="l">Місце засідання</span><input name="hearingPlace" maxlength="200" value="${esc(c?.hearing?.place ?? 'Зала судових засідань, Капітолій')}"></label>
-        <label class="f wide"><span class="l">Нотатки: вимоги, обставини, докази</span><textarea name="notes" rows="4" maxlength="6000">${esc(c?.notes)}</textarea></label></div>`,
+        <label class="f wide"><span class="l">Нотатки: вимоги, обставини, докази</span><textarea name="notes" rows="4">${esc(c?.notes)}</textarea></label></div>`,
       onOpen: (b) => {
         const el = (n) => $(`[name=${n}]`, b);
         const sync = () => {
@@ -211,7 +211,7 @@
           el('kind').value = 'criminal';
           sync();
           el('title').value = `Обвинувачення ${x.name}${x.articles ? ` за ${x.articles}` : ''}`;
-          el('defendantName').value = x.name; el('defendantPassport').value = x.passport; el('notes').value = text.slice(0, 6000);
+          el('defendantName').value = x.name; el('defendantPassport').value = x.passport; el('notes').value = text;
         };
       },
       onOk: async (b) => {
@@ -239,7 +239,7 @@
         <label class="f"><span class="l">Від кого надійшла</span><select name="from">${UI.opts(from.map((x) => [x, x]), c?.from ?? 'НПУ')}</select></label>
         <label class="f"><span class="l">Прийнято</span><input name="receivedAt" type="datetime-local" max="2099-12-31T23:59" value="${esc(UI.localTime(c?.receivedAt ?? Date.now()))}"></label>
         <label class="f"><span class="l">Стан</span><select name="status">${UI.opts(Object.entries(pstatus), c?.status ?? 'review')}</select></label>
-        <label class="f wide"><span class="l">Матеріали, посилання, нотатки</span><textarea name="materials" rows="6" maxlength="6000">${esc(c?.materials)}</textarea></label></div>`,
+        <label class="f wide"><span class="l">Матеріали, посилання, нотатки</span><textarea name="materials" rows="6">${esc(c?.materials)}</textarea></label></div>`,
       onOk: async (b) => {
         const r = await UI.call('savePcase', { id: c?.id, ...UI.read(b) });
         if (!r) return false;

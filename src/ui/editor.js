@@ -159,7 +159,7 @@
       ? `<p class="small muted" style="margin-bottom:12px">Бланк бере текст звідси. Зміни у формі вище на нього вже не впливають. Абзаци — через порожній рядок, жирний — **так**.</p>
         <label class="f"><span class="l">Шапка: назва документа</span><input name="head1" maxlength="80" value="${esc(o.head1)}"></label>
         <label class="f"><span class="l">Шапка: другий рядок</span><input name="head2" maxlength="120" value="${esc(o.head2)}"></label>
-        <label class="f"><span class="l">Назва</span><input name="title" maxlength="300" value="${esc(o.title)}"></label>
+        <label class="f"><span class="l">Назва</span><input name="title" value="${esc(o.title)}"></label>
         <label class="f"><span class="l">Текст</span><textarea name="body" rows="18">${esc(o.body)}</textarea></label>
         <label class="f"><span class="l">Посада під підписом</span><input name="signerTitle" maxlength="120" value="${esc(o.signerTitle)}"></label>
         <div class="f"><button type="button" class="btn sm" data-off>Повернути текст із форми</button></div>`

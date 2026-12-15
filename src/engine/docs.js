@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { TYPES, BY_KEY, GROUPS, courtName } = require('./doctypes');
 const { normalize, publicFields } = require('./fields');
 const { POS, MINISTRIES, SIDES, SIGNATURE_ORG, effective, posTitle } = require('./positions');
-const { UserError, now, must, clean, H } = require('./util');
+const { UserError, now, must, clean, H, LONG } = require('./util');
 const { PHRASE } = require('./store');
 const rules = require('./rules');
 const { cleanLayout, templateOf } = require('./layout');
@@ -157,7 +157,7 @@ class Docs {
     const phrase = clean(this.settings.phrase, 120);
     const text = (s) => noLinks(rules.phrases(s)).replaceAll(` ${PHRASE}`, phrase ? ` ${phrase}` : '');
     return {
-      title: clean(text(def.titleOf(fields, a)), 300),
+      title: clean(text(def.titleOf(fields, a)), LONG),
       body: def.body(fields, a).filter((x) => x !== null && x !== undefined).map(text).filter((x) => x.trim() !== ''),
       heading: def.heading(fields, a).filter(Boolean),
       organ: this.organ(a.signerPos, def.key), seal: this.seal(a.signerPos, def.key), formal: this.formal(def.indexOf?.(fields, a) ?? def.index, a.signerPos),
@@ -169,8 +169,8 @@ class Docs {
   // Ручна правка готового тексту: абзаци розділені порожнім рядком
   override(built, o) {
     if (!o?.on) return built;
-    const body = String(o.body ?? '').split(/\r?\n\s*\r?\n/).map((x) => noLinks(clean(x, 12000))).filter(Boolean);
-    return { ...built, title: clean(noLinks(o.title), 300), heading: [clean(o.head1, 80), clean(o.head2, 120)].filter(Boolean), body, signerTitle: clean(o.signerTitle, 120) || built.signerTitle };
+    const body = String(o.body ?? '').split(/\r?\n\s*\r?\n/).map((x) => noLinks(clean(x, LONG))).filter(Boolean);
+    return { ...built, title: clean(noLinks(o.title), LONG), heading: [clean(o.head1, 80), clean(o.head2, 120)].filter(Boolean), body, signerTitle: clean(o.signerTitle, 120) || built.signerTitle };
   }
 
   // ---------- номери ----------
@@ -491,7 +491,7 @@ class Docs {
   annul(id, reason) {
     const doc = this.get(id);
     must(this.view(id).can.annul, 'Анулювати можна лише чинний документ.');
-    const why = clean(reason, 600).replace(/\.+$/, '');
+    const why = clean(reason, LONG).replace(/\.+$/, '');
     must(why.length >= 5, 'Вкажіть підставу анулювання.');
     const def = BY_KEY.act;
     const me = this.me();

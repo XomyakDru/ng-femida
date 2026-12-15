@@ -8,7 +8,7 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub } = require('./engine/util');
+const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG } = require('./engine/util');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
@@ -251,7 +251,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     },
     saveCase: (input) => court.saveCase(plain(input)),
     savePcase: (input) => court.savePcase(plain(input)),
-    parseIndictment: ({ text }) => parseIndictment(clean(text, 20000)),
+    parseIndictment: ({ text }) => parseIndictment(clean(text, LONG)),
     removeRow({ list, id }) {
       must(['people', 'cases', 'pcases', 'stamps', 'drafts', 'targets'].includes(list), 'Невідомий список.');
       if (list === 'targets') scheduler.forget('target', String(id));
@@ -331,7 +331,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       const sheet = pages[Math.min(Number(page) || 0, pages.length - 1)];
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([sheet], { type: 'image/png' }) })]);
     },
-    copyText: ({ text }) => clipboard.writeText(clean(text, 100000)),
+    copyText: ({ text }) => clipboard.writeText(clean(text, LONG)),
     reveal({ file }) {
       if (file && fs.existsSync(file) && path.dirname(file) === exportDir()) shell.showItemInFolder(file);
       else return shell.openPath(exportDir()).then(() => null);
@@ -364,7 +364,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     async openTarget({ target, text }) {
       const { url, kind } = targets.get(target);
       must(kind !== 'webhook' && /^https:\/\//.test(url), 'У цього місця немає сторінки.');
-      if (text) await clipboard.writeText(clean(text, 100000));
+      if (text) await clipboard.writeText(clean(text, LONG));
       const direct = discordApp(url);
       await shell.openExternal(direct && app.getApplicationNameForProtocol('discord://') ? direct : url);
     },

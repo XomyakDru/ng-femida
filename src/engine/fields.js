@@ -1,5 +1,5 @@
 // Опис полів форм і перевірка введеного. Ті самі описи отримує інтерфейс і будує з них форми
-const { fail, clean, num, kyivParse } = require('./util');
+const { fail, clean, num, kyivParse, LONG } = require('./util');
 
 const opt = (options) => options.map((o) => (Array.isArray(o) ? { v: o[0], l: o[1] } : typeof o === 'string' ? { v: o, l: o } : o));
 
@@ -40,8 +40,8 @@ function normalize(fields, input = {}, ctx = {}) {
     const need = !ctx.lenient && f.req && !f.optionalIf?.(out);
     let v;
     switch (f.type) {
-      case 'text': v = clean(raw, f.max ?? 300); break;
-      case 'area': v = clean(raw, f.max ?? 6000); break;
+      case 'text': v = clean(raw, f.max ?? LONG); break;
+      case 'area': v = clean(raw, f.max ?? LONG); break;
       case 'num':
       case 'money':
         v = empty ? null : num(raw);

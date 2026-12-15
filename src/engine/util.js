@@ -28,6 +28,8 @@ const year = (t = now()) => Number(new Intl.DateTimeFormat('en', { timeZone: 'Eu
 
 const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('uk-UA').replace(/\s/g, ' ')}`;
 
+// Найдовший текст, який приймає поле чи абзац: близько 500 сторінок, щоб вставлений текст не обрізався
+const LONG = 1000000;
 // Текст користувача: обрізаний, без керувальних символів
 const clean = (v, max = 4000) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
 const num = (v) => {
@@ -77,4 +79,4 @@ const scrubText = (text) => unlink(unmail(String(text ?? '').replace(/\r\n?/g, '
   .replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n')
   .trim().slice(0, 2000);
 
-module.exports = { PASSPORT_RE, normPassport, scrub, scrubText, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };
+module.exports = { LONG, PASSPORT_RE, normPassport, scrub, scrubText, MIN, H, D, UserError, fail, must, uid, now, when, day, year, money, clean, num, kyivTime, kyivParse };

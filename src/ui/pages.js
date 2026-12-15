@@ -206,7 +206,7 @@
       annul: async () => {
         let act = null;
         await UI.modal({
-          title: `Анулювати ${d.regNo}?`, ok: 'Анулювати', bad: true, html: '<p>Буде створено окремий акт про анулювання (ст. 60.1 Закону про державні документи).</p><label class="f"><span class="l">Підстава</span><textarea rows="3" maxlength="600"></textarea></label>',
+          title: `Анулювати ${d.regNo}?`, ok: 'Анулювати', bad: true, html: '<p>Буде створено окремий акт про анулювання (ст. 60.1 Закону про державні документи).</p><label class="f"><span class="l">Підстава</span><textarea rows="3"></textarea></label>',
           onOk: async (b) => { act = await UI.call('annul', { id, reason: $('textarea', b).value }); return Boolean(act); },
         });
         if (!act) return;

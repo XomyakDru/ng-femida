@@ -3,7 +3,7 @@
 const { BY_KEY } = require('./doctypes');
 const { GAP, noLinks } = require('./docs');
 const { templateOf } = require('./layout');
-const { clean } = require('./util');
+const { clean, LONG } = require('./util');
 
 const KEEP = ['text', 'area', 'num', 'money', 'sel', 'checks', 'bool'];
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -21,7 +21,7 @@ function pick(fields, input, text) {
     else if (f.type === 'checks') out[f.k] = (Array.isArray(v) ? v : []).map(String).filter((x) => f.options.some((o) => o.v === x));
     else if (f.type === 'sel') { if (f.options.some((o) => o.v === String(v))) out[f.k] = String(v); }
     else if (f.type === 'bool') out[f.k] = v === true || v === 'true' || v === 'on' || v === 1;
-    else if (f.type === 'text' || f.type === 'area') out[f.k] = text(clean(v, f.max ?? (f.type === 'text' ? 300 : 6000)));
+    else if (f.type === 'text' || f.type === 'area') out[f.k] = text(clean(v, f.max ?? LONG));
     else if (Number.isFinite(Number(v))) out[f.k] = Number(v);
   }
   return out;
@@ -38,7 +38,7 @@ function sample(type, raw, text = (s) => s) {
   return {
     input: pick(def.fields, raw.input, tidy), layout,
     // Посада під підписом — завжди того, хто підписує
-    override: isObject(o) ? { on: true, head1: tidy(clean(o.head1, 80)), head2: tidy(clean(o.head2, 120)), title: tidy(clean(o.title, 300)), body: tidy(clean(o.body, 20000)), signerTitle: '' } : null,
+    override: isObject(o) ? { on: true, head1: tidy(clean(o.head1, 80)), head2: tidy(clean(o.head2, 120)), title: tidy(clean(o.title, LONG)), body: tidy(clean(o.body, LONG)), signerTitle: '' } : null,
   };
 }
 

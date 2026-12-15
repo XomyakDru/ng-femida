@@ -654,3 +654,22 @@ test('«Сьогодні»: строки документів і справ', ()
   // Прокуратура не бачить судових справ, Уряд — жодних
   assert.ok(p.docs.today().every((r) => r.kind !== 'case'));
 });
+
+test('довгий текст у полях не обрізається', () => {
+  const { F, normalize } = require('../src/engine/fields');
+  const long = `${'Абзац тексту. '.repeat(20000)}кінець`;
+  const out = normalize([F.area('text', 'Текст', { req: true }), F.text('basis', 'Підстава')], { text: long, basis: long }, {});
+  assert.equal(out.text, long);
+  assert.equal(out.basis, long);
+  assert.equal(cleanLayout({ extra: [{ id: 'x1', text: long }] }).extra[0].text, long);
+});
+
+test('довгий текст доходить до документа повністю', () => {
+  const { docs } = setup('judge');
+  const descr = `${'Обставини справи. '.repeat(5000)}кінець`;
+  const d = docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c1', descr, motive: 'б' } });
+  assert.ok(d.body.some((x) => x.includes(descr)));
+  const body = `${'Ручний абзац. '.repeat(5000)}кінець`;
+  const own = docs.sign({ type: 'ukh', input: { kind: 'close', case: 'c1', descr: 'а', motive: 'б' }, options: { override: { on: true, title: 'Своя', body } } });
+  assert.deepEqual(own.body, [body]);
+});

@@ -50,8 +50,8 @@ test('поділитися: перевірка полів, розмір, пов�
   assert.match((await s.post('/share', doc(1, { title: 'Так' }), ann)).body.error, /від 5 літер/);
   assert.match((await s.post('/share', doc(1, { type: 'не так!' }), ann)).body.error, /пошкоджено/);
   assert.match((await s.post('/share', doc(1, { payload: { input: 'текст' } }), ann)).body.error, /пошкоджено/);
-  assert.match((await s.post('/share', doc(1, { payload: { input: { text: 'а'.repeat(31000) } } }), ann)).body.error, /завеликий/);
-  const huge = await s.call('POST', '/share', { raw: JSON.stringify(doc(1, { note: 'а'.repeat(70000) })), key: ann });
+  assert.match((await s.post('/share', doc(1, { payload: { input: { text: 'а'.repeat(201000) } } }), ann)).body.error, /завеликий/);
+  const huge = await s.call('POST', '/share', { raw: JSON.stringify(doc(1, { note: 'а'.repeat(460000) })), key: ann });
   assert.equal(huge.status, 413);
   assert.equal((await s.call('POST', '/share', { raw: '[1]', key: ann })).status, 400);
   assert.equal((await s.call('POST', '/share', { raw: '{зле', key: ann })).status, 400);

@@ -30,8 +30,8 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "NG Femida",
-    "copyright": "MIT",
+    "publisher": "Richi",
+    "copyright": "© Richi · MIT",
     "shortDescription": "Феміда NG",
     "longDescription": "Автономний застосунок для документів державної влади штату NG",
     "icon": [

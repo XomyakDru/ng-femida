@@ -45,6 +45,8 @@ pub async fn render(window: WebviewWindow, app: AppHandle, kind: String, doc: Va
     };
     let out = tokio::time::timeout(TIMEOUT, async {
         ready_rx.await.map_err(|_| "бланк не відкрився".to_string())?;
+        // Масштаб екрана Windows (125 %, 150 %) не має міняти розмір знімка: рівно 1588×2246 за SCALE = 2
+        cdp(&sheet, "Emulation.setDeviceMetricsOverride", json!({ "width": W, "height": H, "deviceScaleFactor": 1, "mobile": false })).await?;
         sheet.emit_to(&label, "draw", &doc).map_err(|e| e.to_string())?;
         let drawn: Value = drawn_rx.await.map_err(|_| "бланк не сформувався".to_string())?;
         let ys: Vec<f64> = drawn["ys"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();

@@ -3,7 +3,7 @@
 ; зберігають їх там, а старий видаляльник їх не видаляє.
 !include "FileFunc.nsh"
 
-!define FEMIDA_OLD_GUID "8667911a-7e18-55de-b4be-5e5d44acaa51"
+!define FEMIDA_OLD_GUID "d202ac54-eaa0-5b16-905e-95ccb69256e5"
 !define FEMIDA_OLD_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${FEMIDA_OLD_GUID}"
 
 !macro NSIS_HOOK_POSTINSTALL

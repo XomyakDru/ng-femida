@@ -4,6 +4,7 @@ const { F } = require('./fields');
 const { POS, MINISTRIES, MINISTERS, CABINET, APPOINT, POWERS, DELEGABLE, posTitle, posTitleGen } = require('./positions');
 const { L, GENITIVE, DECREE, lines, numbered, points, who, effective, inForce } = require('./text');
 const { D, money, day, must, now } = require('./util');
+const { everyone, names, roll, more } = require('./personnel');
 
 const DVV_UNITS = ['Кабінет Міністрів', 'Секретаріат Апарату Уряду', 'Управління державної охорони', 'Державна Колегія Адвокатів', 'Офіс Генерального прокурора', 'Судовий апарат', 'Початковий навчальний корпус', 'Інший державний орган'];
 const BLACKLIST_GROUNDS = ['Звільнення за корупційний чи тяжкий злочин', 'Зрада інтересам служби', 'Відкритий напад на органи влади', 'Неодноразове злісне порушення трудової дисципліни'];
@@ -183,13 +184,19 @@ const DECREES = [
       F.text('place', 'Посада / організація', { req: true }),
       F.text('award', 'Нагорода', { req: true, suggest: ['Подяка Прем’єр-міністра штату NG', 'Почесна грамота Кабінету Міністрів', 'Державна нагорода штату NG', 'Присвоєння вищого спеціального звання'] }),
       F.area('reason', 'За що', { req: true }),
+      more([F.citizen('recipient', 'Кого ще нагороджено', { req: true }), F.text('place', 'Посада / організація', { req: true })], 'Груповий указ: та сама нагорода й те саме «за що»'),
     ],
-    titleOf: (f) => `Про нагородження ${f.recipient.name}`,
-    body: (f) => [
-      'За сумлінне виконання службових обов’язків та вагомий внесок у забезпечення законності й правопорядку в штаті NG,',
-      'ПОСТАНОВЛЯЮ:',
-      ...numbered([`Відзначити: ${f.award} — ${who(f.recipient)}, ${f.place}, ${f.reason}.`, effective]),
-    ],
+    titleOf: (f) => `Про нагородження ${names(everyone(f, 'recipient').map((r) => r.recipient))}`,
+    body: (f) => {
+      const all = everyone(f, 'recipient');
+      return [
+        'За сумлінне виконання службових обов’язків та вагомий внесок у забезпечення законності й правопорядку в штаті NG,',
+        'ПОСТАНОВЛЯЮ:',
+        ...numbered([all.length > 1
+          ? `Відзначити: ${f.award} — ${roll(all, (r) => `${who(r.recipient)}, ${r.place}`)} — ${f.reason}.`
+          : `Відзначити: ${f.award} — ${who(f.recipient)}, ${f.place}, ${f.reason}.`, effective]),
+      ];
+    },
   }),
 ];
 

@@ -7,6 +7,7 @@ function nodeHost() {
   const host = {
     write: async (p, data) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); },
     read: async (p) => fs.readFileSync(p, 'utf8'),
+    readBytes: async (p) => fs.readFileSync(p),
     exists: async (p) => fs.existsSync(p),
     mkdir: async (p) => { fs.mkdirSync(p, { recursive: true }); },
     remove: async (p) => { fs.rmSync(p, { recursive: true, force: true }); },

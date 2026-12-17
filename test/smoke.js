@@ -12,7 +12,7 @@ const { SIDES } = require('../src/engine/positions');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const LIBRARY = new URL(require('../package.json').libraryUrl).host;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -349,6 +349,47 @@ async function run() {
   await js("await UI.go('staff')");
   await click('[data-csv]');
   assert.match(await csv('Кадри'), /\r\nОрест Взірець;101;Суддя першої інстанції;;[^;]+, [^;]+;2;/);
+  // Кадри: документ іншої посадової особи через картку людини, потім таблицею
+  await click('[data-people] [data-key]');
+  await click('[data-out]');
+  await until("document.querySelector('.box [name=kind]')", 'вікно чужого документа');
+  assert.equal(await js("return document.querySelector('.box [name=name]').value"), 'Орест Взірець');
+  await fill('.box [name=kind]', 'lift');
+  await fill('.box [name=regNo]', 'РОЗ-777');
+  await fill('.box [name=signer]', 'Голова Апеляційного суду');
+  assert.ok(await js("return !document.querySelector('.box [data-show=ref]').classList.contains('hidden') && document.querySelector('.box [data-show=level]').classList.contains('hidden')"));
+  await shot('34-staff-outside');
+  await click('.box [data-ok]');
+  await until("document.querySelector('button.entry[data-ext]')?.textContent.includes('інша посадова особа')", 'чужий документ в історії');
+  await shot('35-staff-person-outside');
+  // Дія з картки: звільнення з підставленою людиною, груповий рядок
+  await click('[data-act=hr_dismiss]');
+  await until(`document.querySelector(${JSON.stringify(field('person', '[data-n]'))})?.value === 'Орест Взірець'`, 'людина підставлена');
+  assert.equal(await js(`return document.querySelector(${JSON.stringify(field('person', '[data-p]'))}).value`), '101');
+  await click('[data-fields] > [data-k="more"] > button');
+  await fill(field('more', '.lrow [data-n]'), 'Mimi Diamond');
+  await shot('35b-group-dismiss');
+  await js("await UI.leaveEditor(); await UI.go('staff')");
+  const table = h.win('кадри.csv');
+  fs.mkdirSync(path.dirname(real(table)), { recursive: true });
+  fs.writeFileSync(real(table), '\uFEFFДата;Номер;Подія;Ім’я;Паспорт;Посада\r\n01.12.2026;НАК-1;Прийняття;Mimi Diamond;;Стажер\r\n02.12.2026;НАК-2;Прийняття;Mimi Diamond/Anton;55;Стажер\r\n03.12.2026;;обід;Хтось;;\r\n');
+  sys.dialogs.push(table);
+  await js("await UI.go('staff')");
+  await click('[data-out-import]');
+  await until("document.querySelector('.box')?.textContent.includes('Додано записів: 2')", 'таблицю прочитано');
+  assert.match(await js("return document.querySelector('.box').textContent"), /рядок 4невідома подія «обід»/);
+  await shot('36-staff-import');
+  await click('.box [data-ok]');
+  await until("document.querySelector('[data-audit]').textContent.includes('Схоже на «Mimi Diamond/Anton»')", 'схожі імена в аудиті');
+  await shot('37-staff-audit');
+
+  // Каталог: пошук виду документа й часті
+  await js("await UI.go('create')");
+  await fill('[data-find]', 'вирок');
+  await until("document.querySelectorAll('[data-tiles] [data-type]').length === 1", 'знайдено вирок');
+  await shot('38-catalogue-search');
+  await fill('[data-find]', '');
+  await until("document.querySelector('[data-tiles] .group h2')", 'каталог');
 
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
   let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };

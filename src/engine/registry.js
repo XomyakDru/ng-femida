@@ -1,7 +1,8 @@
 // Кадровий реєстр: історія кожної людини за підписаними документами журналу та перевірка, чи сходяться записи.
 // Людина впізнається за записом у довіднику «Люди», а де документ його не зберігає — за паспортом або ім’ям.
 const { POS, REPRIMANDS, posTitle } = require('./positions');
-const { HIRE, postName } = require('./personnel');
+const { HIRE, POSTS, postName, everyone } = require('./personnel');
+const { pairs } = require('./similar');
 const { normPassport, PASSPORT_RE, H, D, when } = require('./util');
 
 const GAP = '……';
@@ -18,7 +19,7 @@ const LABEL = {
 
 /** Кадрові події одного документа: who — номер у довіднику або { name, passport }. */
 const PICK = {
-  hr_hire: (f) => [{ who: f.person, kind: 'hire', post: hireName(f.to) }],
+  hr_hire: (f) => everyone(f).map((r) => ({ who: r.person, kind: 'hire', post: hireName(f.to) })),
   hr_appoint: (f) => [{ who: f.person, kind: 'appoint', post: sure(f, 'to') ? postName(f.to) : '' }],
   hr_reprimand: (f) => {
     // Друге усне зауваження прирівнюється до письмової догани (ст. 24.1)
@@ -27,21 +28,38 @@ const PICK = {
   },
   hr_lift: (f) => [{ who: f.person, kind: f.action === 'cancel' ? 'cancel' : 'lift', level: f.kind, ref: known(f.repNo).replace(/^№\s*/, ''), note: f.action === 'cancel' ? 'за скаргою' : REPRIMANDS[f.kind]?.name ?? '' }],
   hr_suspend: (f) => [{ who: f.person, kind: 'suspend', hours: f.hours ?? 72, from: sure(f, 'from') ? postName(f.from) : '', note: `на ${f.hours ?? 72} год` }],
-  hr_dismiss: (f) => [{ who: f.person, kind: 'dismiss', from: sure(f, 'from') ? postName(f.from) : '', note: known(f.ground) }],
+  hr_dismiss: (f) => everyone(f).map((r) => ({ who: r.person, kind: 'dismiss', from: sure(r, 'from') ? postName(r.from) : '', note: known(f.ground) })),
   nak_blacklist: (f) => [{ who: f.person, kind: 'blacklist', days: f.days ?? 0, note: f.days ? `на ${f.days} дн.` : 'безстроково' }],
   nak_unblacklist: (f) => [{ who: f.person, kind: 'unblacklist', note: known(f.reason) }],
-  ukz_award: (f) => [{ who: f.recipient, kind: 'award', note: known(f.award) }],
+  ukz_award: (f) => everyone(f, 'recipient').map((r) => ({ who: r.recipient, kind: 'award', note: known(f.award) })),
   ukz_appoint: (f) => [f.action === 'dismiss' ? { who: f.person, kind: 'dismiss', note: known(f.ground) } : { who: f.person, kind: 'appoint', post: POS[f.position] ? posTitle(f.position) : '' }],
   roz_ka: (f) => [{ who: f.person, kind: 'appoint', post: POS[f.position]?.title ?? '' }],
   post: (f) => (f.kind === 'suspend' ? [{ who: f.person, kind: 'suspend', hours: f.hours ?? 72, note: `на ${f.hours ?? 72} год` }] : []),
   ukh: (f) => (f.kind === 'judge_suspend' ? [{ who: f.judgePerson, kind: 'suspend', hours: f.hours ?? 72, note: `на ${f.hours ?? 72} год` }] : []),
 };
 
+/** Документ іншої посадової особи, внесений вручну або з таблиці: одна кадрова подія однієї людини. */
+const KINDS = Object.keys(LABEL);
+const outsideMention = (o) => ({
+  who: { name: o.name, passport: o.passport }, kind: o.kind, post: o.kind === 'hire' || o.kind === 'appoint' ? o.post ?? '' : '', from: o.kind === 'hire' || o.kind === 'appoint' ? '' : o.post ?? '',
+  level: o.kind === 'remark' ? 'remark' : o.kind === 'reprimand' ? (REPRIMANDS[o.level] ? o.level : 'written') : o.level, hours: o.hours, days: o.days ?? 0, ref: o.ref ?? '',
+  note: [o.kind === 'reprimand' ? REPRIMANDS[o.level]?.name ?? REPRIMANDS.written.name : '', o.kind === 'suspend' ? `на ${o.hours ?? 72} год` : '', o.kind === 'blacklist' ? (o.days ? `на ${o.days} дн.` : 'безстроково') : '', o.note ?? ''].filter(Boolean).join(': '),
+  doc: { id: null, ext: o.id, regNo: o.regNo ?? '', publishedAt: o.date, status: 'published', signer: o.signer ?? '' },
+});
+
+/** Посада з реєстру назад у значення списку «Посада особи» форми (якщо таке є). */
+const postKey = (title) => {
+  if (!title) return '';
+  const v = POSTS.find((x) => postName(x) === title) ?? HIRE.find((x) => hireName(x.v) === title)?.v;
+  return v && POSTS.includes(v) ? v : '';
+};
+
 /**
- * docs — підписані документи органу; people — довідник; me(side) — профіль власника (для «me:…»); at — зараз.
+ * docs — підписані документи органу; people — довідник; me(side) — профіль власника (для «me:…»); at — зараз;
+ * outside — документи інших посадових осіб (див. outsideMention).
  * Повертає { rows, audit, persons: Map(ключ → { ...рядок, history, audit }) }.
  */
-function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.now() }) {
+function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.now(), outside = [] }) {
   // «me:орган» у підписаному документі — той персонаж, що підписував (meAs), а не теперішній
   const freeze = (v, id, as, depth = 0) => {
     if (v === id) return { name: as.name, passport: as.passport };
@@ -62,13 +80,17 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
 
   // ---------- хто є хто ----------
   const mentions = [];
-  for (const d of [...docs].sort((a, b) => a.publishedAt - b.publishedAt || (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
-    let found = [];
-    try { found = PICK[d.type]?.(d.fields ?? {}) ?? []; } catch { found = []; }
-    for (const e of found) {
-      const p = who(e.who);
-      if (p) mentions.push({ ...e, person: p, doc: d });
-    }
+  const found = [];
+  for (const d of docs) {
+    let list = [];
+    try { list = PICK[d.type]?.(d.fields ?? {}) ?? []; } catch { list = []; }
+    for (const e of list) found.push({ ...e, doc: d });
+  }
+  for (const o of outside) if (KINDS.includes(o.kind) && Number.isFinite(o.date)) found.push(outsideMention(o));
+  found.sort((a, b) => a.doc.publishedAt - b.doc.publishedAt || (a.doc.createdAt ?? 0) - (b.doc.createdAt ?? 0));
+  for (const e of found) {
+    const p = who(e.who);
+    if (p) mentions.push({ ...e, person: p });
   }
   // Довідник: людина з таким паспортом, або з таким ім’ям, якщо паспорт збігається чи не вказаний (лише коли збіг один)
   const one = (list) => (list.length === 1 ? list[0].id : null);
@@ -105,14 +127,14 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
   for (const x of persons.values()) {
     const book = x.personId && (x.personId.startsWith('me:') ? me(x.personId.slice(3)) : byId.get(x.personId));
     if (book) Object.assign(x, { name: book.name, passport: passOf(book.passport) || x.passport });
-    const issue = (m, text) => audit.push({ key: x.key, name: x.name, docId: m?.doc.id ?? null, regNo: m?.doc.regNo ?? '', date: m?.doc.publishedAt ?? null, text });
+    const issue = (m, text, fix = null) => audit.push({ key: x.key, name: x.name, docId: m?.doc.id ?? null, ext: m?.doc.ext ?? null, regNo: m?.doc.regNo || (m?.doc.ext ? 'без номера' : ''), date: m?.doc.publishedAt ?? null, text, fix });
     const s = { post: '', seen: '', ever: false, serving: false, gone: null, active: [], suspended: 0, black: null };
     x.history = x.mentions.map((m) => {
       const { doc: d } = m;
-      const row = { docId: d.id, regNo: d.regNo, date: d.publishedAt, kind: m.kind, label: LABEL[m.kind], text: [m.post, m.from && m.kind !== 'appoint' ? `посада: ${m.from}` : '', m.note].filter(Boolean).join(' · '), annulled: d.status === 'annulled' };
+      const row = { docId: d.id, ext: d.ext ?? null, signer: d.ext ? d.signer : '', regNo: d.regNo || (d.ext ? 'без номера' : ''), date: d.publishedAt, kind: m.kind, label: LABEL[m.kind], text: [m.post, m.from && m.kind !== 'appoint' ? `посада: ${m.from}` : '', m.note].filter(Boolean).join(' · '), annulled: d.status === 'annulled' };
       if (row.annulled) return row;
       const t = d.publishedAt;
-      const tag = `${row.label} ${d.regNo}`;
+      const tag = `${row.label} ${row.regNo}`;
       if (m.from) s.seen = m.from;
       switch (m.kind) {
         case 'hire':
@@ -124,12 +146,12 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
           const prev = s.active.filter((r) => r.level !== 'remark');
           if (prev.length) {
             const points = s.active.reduce((n, r) => n + (REPRIMANDS[r.level]?.points ?? 0), 0);
-            issue(m, `${tag}: оголошена, коли ще не знята догана ${prev.at(-1).regNo}.${Math.min(3, points) !== m.had ? ` У документі вказано балів: ${m.had}, за журналом: ${points}.` : ''}`);
+            issue(m, `${tag}: оголошена, коли ще не знята догана ${prev.at(-1).regNo}.${m.had !== undefined && Math.min(3, points) !== m.had ? ` У документі вказано балів: ${m.had}, за журналом: ${points}.` : ''}`);
           }
-          s.active.push({ level: m.level, regNo: d.regNo, docId: d.id });
+          s.active.push({ level: m.level, regNo: row.regNo, docId: d.id, ext: d.ext ?? null });
           break;
         }
-        case 'remark': s.active.push({ level: 'remark', regNo: d.regNo, docId: d.id }); break;
+        case 'remark': s.active.push({ level: 'remark', regNo: row.regNo, docId: d.id, ext: d.ext ?? null }); break;
         case 'lift':
         case 'cancel': {
           // Спершу — стягнення з номером, указаним у документі, далі — того самого виду, далі — останнє
@@ -142,9 +164,9 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
         case 'dismiss':
           if (!s.ever) issue(m, `${tag}: у журналі немає прийняття чи призначення цієї особи. Можливо, її прийняли ще до ведення журналу.`);
           else if (s.gone) issue(m, `${tag}: особу вже звільнено документом ${s.gone}.`);
-          Object.assign(s, { serving: false, gone: d.regNo, suspended: 0 });
+          Object.assign(s, { serving: false, gone: row.regNo, suspended: 0 });
           break;
-        case 'blacklist': s.black = { regNo: d.regNo, docId: d.id, until: m.days ? t + m.days * D : null }; break;
+        case 'blacklist': s.black = { regNo: row.regNo, docId: d.id, until: m.days ? t + m.days * D : null }; break;
         case 'unblacklist':
           if (!s.black || (s.black.until !== null && t >= s.black.until)) issue(m, `${tag}: у журналі немає чинного внесення цієї особи до чорного списку.`);
           s.black = null;
@@ -155,18 +177,26 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
     });
     const reprimands = s.active.filter((r) => r.level !== 'remark');
     const points = s.active.reduce((n, r) => n + (REPRIMANDS[r.level]?.points ?? 0), 0);
-    if (points >= 3 && !s.gone) issue(null, `Накопичено ${points}/3 балів стягнень, звільнення в журналі немає.`);
-    if (!x.passport) issue(null, 'Не вказано номер паспорта. Допишіть його в довіднику «Люди» або в наступних документах.');
+    if (points >= 3 && !s.gone) issue(null, `Накопичено ${points}/3 балів стягнень, звільнення в журналі немає.`, { type: 'hr_dismiss', label: 'Звільнити', ground: 'Накопичення трьох доган (3/3)' });
+    if (!x.passport) issue(null, 'Не вказано номер паспорта. Допишіть його в довіднику «Люди» або в наступних документах.', { passport: true });
     const black = s.black && (s.black.until === null || at < s.black.until) ? { regNo: s.black.regNo, docId: s.black.docId, until: s.black.until } : null;
     Object.assign(x, {
       position: s.gone ? '' : s.post || s.seen, lastPosition: s.post || s.seen, state: s.gone ? 'dismissed' : s.serving ? 'serving' : '',
-      dismissedBy: s.gone, reprimands: reprimands.map(({ regNo, docId, level }) => ({ regNo, docId, name: REPRIMANDS[level]?.name ?? '' })), points,
+      dismissedBy: s.gone, reprimands: reprimands.map(({ regNo, docId, ext, level }) => ({ regNo, docId, ext, level, name: REPRIMANDS[level]?.name ?? '' })), points,
+      postKey: postKey(s.gone ? '' : s.post || s.seen),
       suspendedUntil: s.suspended > at ? s.suspended : null, blacklisted: black,
       events: x.history.filter((h) => !h.annulled).length, last: x.history.at(-1)?.date ?? null,
     });
     delete x.mentions;
   }
 
+  // Схожі імена різних записів: можливо, одна людина, записана по-різному
+  const all = [...persons.values()];
+  for (const [a, b] of pairs(all)) {
+    for (const [x, y] of [[a, b], [b, a]]) {
+      audit.push({ key: x.key, name: x.name, docId: null, ext: null, regNo: '', date: null, text: `Схоже на «${y.name}»${y.passport ? ` (паспорт ${y.passport})` : ''}. Якщо це одна людина, виправте ім’я чи паспорт у документах або в довіднику «Люди».`, fix: { person: y.key } });
+    }
+  }
   audit.sort((a, b) => (a.date ?? Infinity) - (b.date ?? Infinity) || a.name.localeCompare(b.name, 'uk'));
   for (const x of persons.values()) x.audit = audit.filter((a) => a.key === x.key);
   const rows = [...persons.values()].sort((a, b) => a.name.localeCompare(b.name, 'uk')).map(({ history, audit: own, ...r }) => ({ ...r, issues: own.length }));
@@ -180,4 +210,4 @@ const stateText = (r) => [
   r.blacklisted ? `у чорному списку${r.blacklisted.until ? ` до ${when(r.blacklisted.until)}` : ' безстроково'}` : '',
 ].filter(Boolean).join(', ');
 
-module.exports = { buildRegistry, stateText, nameKey, LABEL };
+module.exports = { buildRegistry, stateText, nameKey, LABEL, KINDS };

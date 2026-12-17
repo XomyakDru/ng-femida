@@ -294,7 +294,9 @@ pub async fn dialog_save(window: WebviewWindow, app: AppHandle, title: String, p
 pub async fn dialog_open(window: WebviewWindow, app: AppHandle, title: String, filter: String, ext: String) -> Res<Option<PathBuf>> {
     only(&window, "core")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut d = app.dialog().file().set_title(title).add_filter(filter, &[ext.as_str()]);
+    // ext: одне розширення або кілька через кому («json,femida»)
+    let exts: Vec<&str> = ext.split(',').map(str::trim).filter(|e| !e.is_empty()).collect();
+    let mut d = app.dialog().file().set_title(title).add_filter(filter, &exts);
     if let Some(w) = main_window(&app) {
         d = d.set_parent(&w);
     }

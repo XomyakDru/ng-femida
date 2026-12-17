@@ -7,6 +7,7 @@ const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require(
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
 const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG, uid } = require('./engine/util');
 const { CAST_MAX } = require('./engine/store');
+const { seal, unseal, isSealed, MIN: TRANSFER_MIN } = require('./engine/transfer');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
@@ -187,6 +188,19 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
         ]),
       };
     },
+  };
+
+  // Файл переносу, що чекає на пароль
+  let pending = null;
+  const adopt = (raw) => {
+    // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
+    const keep = { ...store.data.rules };
+    store.replace(raw);
+    store.data.rules = keep;
+    store.save();
+    rules.load();
+    changed();
+    return true;
   };
 
   const actions = {
@@ -495,27 +509,44 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     libraryDesk: () => library.desk(),
     libraryDecide: ({ id, action, who }) => library.decide({ id, action, who }),
 
-    // ---------- резервна копія ----------
-    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли. */
-    async backup() {
-      const file = await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), 'Копія «Феміди NG»', 'json');
+    // ---------- резервна копія і перенос ----------
+    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли.
+     * З паролем — файл переносу: зашифрований і разом з адресами каналів Discord (без пароля їх у файлі немає). */
+    async backup({ password = '' } = {}) {
+      const sealed = Boolean(password);
+      if (sealed) must(String(password).length >= TRANSFER_MIN, `Пароль — щонайменше ${TRANSFER_MIN} знаків.`);
+      const day = new Date().toISOString().slice(0, 10);
+      const file = sealed
+        ? await host.save('Файл переносу', path.join(await exportDir(), `Феміда NG — перенос ${day}.femida`), 'Файл переносу «Феміди NG»', 'femida')
+        : await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${day}.json`), 'Копія «Феміди NG»', 'json');
       if (!file) return null;
-      await host.write(file, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
-      return { file };
+      const hooks = (t) => (sealed && t.kind === 'webhook' && t.secret ? { hook: box.open(t.secret) || null } : {});
+      const data = { ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null, ...hooks(t) })) };
+      await host.write(file, sealed ? await seal(data, password) : JSON.stringify(data));
+      return { file, sealed };
     },
+    /** Звичайна копія відновлюється одразу; файл переносу спершу просить пароль (restoreUnlock). */
     async restore() {
-      const file = await host.open('Відновити з копії', 'Копія «Феміди NG»', 'json');
+      const file = await host.open('Відновити з копії або файлу переносу', 'Копія або файл переносу «Феміди NG»', 'json,femida');
       if (!file) return false;
       let raw = null;
       try { raw = JSON.parse(await host.read(file)); } catch { /* пояснення дасть перевірка */ }
-      // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
-      const keep = { ...store.data.rules };
-      store.replace(raw);
-      store.data.rules = keep;
-      store.save();
-      rules.load();
-      changed();
-      return true;
+      if (isSealed(raw)) {
+        pending = raw;
+        return { locked: true };
+      }
+      pending = null;
+      return adopt(raw);
+    },
+    async restoreUnlock({ password }) {
+      must(pending, 'Спершу оберіть файл переносу.');
+      const raw = await unseal(pending, password);
+      pending = null;
+      // Адреси каналів шифруються ключем цього комп’ютера
+      if (raw && Array.isArray(raw.targets)) {
+        raw.targets = raw.targets.map(({ hook, ...t }) => ({ ...t, secret: typeof hook === 'string' && hook ? box.lock(hook) : null }));
+      }
+      return adopt(raw);
     },
 
     // ---------- звіт про проблему ----------

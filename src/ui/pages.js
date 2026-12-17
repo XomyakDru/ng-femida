@@ -354,7 +354,7 @@
         <label class="f"><span class="l">Підписано / оприлюднено</span><input name="phrase" maxlength="120" value="${esc(settings.phrase)}" placeholder="на Державному порталі штату NG"></label>
         <label class="check" style="margin-bottom:12px"><input type="checkbox"${settings.verify ? ' checked' : ''}><span>Друкувати код перевірки. За ним документ можна знайти у вашому журналі.</span></label><button class="btn pri">Зберегти</button></form>
       <section class="card" style="margin-bottom:16px"><h2>Папка для PNG і PDF</h2><p style="overflow-wrap:anywhere">${esc(settings.exportDir)}</p><div class="row"><button class="btn" data-a="dir">Змінити</button><button class="btn ghost" data-a="open">Відкрити</button></div></section>
-      <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
+      <section class="card"><h2>Перенос і резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Щоб перенести дані на інший комп’ютер, збережіть файл переносу з паролем і відкрийте його там кнопкою «Відновити». Дані нікуди не надсилаються: файл ви переносите самі.</p><div class="row"><button class="btn" data-a="transfer">Файл переносу</button><button class="btn ghost" data-a="backup">Копія без пароля</button><button class="btn ghost" data-a="restore">Відновити</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
       <div class="row" style="margin-top:22px" data-rules><span class="small muted grow" title="${esc(rules.notes || 'Назви посад, видів документів і посилання на закони, які оновлює власник застосунку без нового випуску')}">Правила: ${rules.id ? `пакет ${esc(rules.id)} від ${esc(dt(rules.at))}` : 'вбудовані'}</span>${rules.id ? '<button class="btn sm ghost" data-a="builtin" title="Назви й посилання стануть такими, як у цій версії застосунку, доки не вийде новіший пакет">Повернути вбудовані</button>' : ''}</div>
@@ -428,10 +428,32 @@
         UI.toast('Діють вбудовані правила.');
       },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
-      backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
+      backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено. Адрес каналів Discord у ній немає.'); },
+      transfer: async () => {
+        let done = null;
+        await UI.modal({
+          title: 'Файл переносу', ok: 'Зберегти файл',
+          html: `<p class="small muted" style="margin-bottom:14px">Файл буде зашифровано цим паролем. Без нього файл не відкрити, а відновити пароль неможливо. Канали Discord теж перенесуться.</p>
+            <label class="f"><span class="l">Пароль <span class="req">*</span></span><input name="password" type="password" minlength="6" autocomplete="new-password"></label>
+            <label class="f"><span class="l">Ще раз</span><input name="again" type="password" autocomplete="new-password"></label>`,
+          onOk: async (b) => {
+            const { password, again } = UI.read(b);
+            if (password !== again) { UI.toast('Паролі не збігаються.', { bad: true }); return false; }
+            done = await UI.call('backup', { password });
+            return done !== undefined;
+          },
+        });
+        if (done) UI.toast('Файл переносу збережено. Відкрийте його на іншому комп’ютері: Налаштування → Відновити.');
+      },
       restore: async () => {
-        if (!(await UI.confirm('Відновити з копії?', 'Усі теперішні дані в застосунку буде замінено даними з файлу.', 'Обрати файл'))) return;
-        if (!(await UI.call('restore'))) return;
+        if (!(await UI.confirm('Відновити дані?', 'Усі теперішні дані в застосунку буде замінено даними з файлу.', 'Обрати файл'))) return;
+        const r = await UI.call('restore');
+        if (!r) return;
+        if (r.locked && !(await UI.modal({
+          title: 'Пароль файлу переносу', ok: 'Відкрити',
+          html: '<label class="f"><span class="l">Пароль</span><input name="password" type="password" autocomplete="current-password"></label>',
+          onOk: async (b) => (await UI.call('restoreUnlock', UI.read(b))) !== undefined,
+        }))) return;
         await UI.refresh();
         UI.toast('Дані відновлено.');
         UI.go('create');

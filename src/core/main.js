@@ -98,7 +98,8 @@ function makeBox({ key, legacy }) {
 }
 
 // Дії, помилок яких людина не бачить (фонові або тихі), і сам звіт: їхня помилка не стає «останньою»
-const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library']);
+const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library', 'restoreUnlock']);
+// restoreUnlock: неправильний пароль — не збій застосунку, у звіт про проблему не йде
 
 async function start() {
   const [info, preload, secrets] = await Promise.all([call('paths'), call('fs_preload'), call('secrets')]);

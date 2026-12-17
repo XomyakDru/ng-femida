@@ -1,0 +1,21 @@
+// Команди Rust для перевірок ядра на Node: справжні файли, решта — записується
+const fs = require('fs');
+const path = require('path');
+
+function nodeHost() {
+  const sys = { opened: [], clipboard: {} };
+  const host = {
+    write: async (p, data) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); },
+    read: async (p) => fs.readFileSync(p, 'utf8'),
+    exists: async (p) => fs.existsSync(p),
+    mkdir: async (p) => { fs.mkdirSync(p, { recursive: true }); },
+    remove: async (p) => { fs.rmSync(p, { recursive: true, force: true }); },
+    openUrl: async (url) => { sys.opened.push(url); },
+    clipText: async (text) => { sys.clipboard.text = text; },
+  };
+  return { host, sys };
+}
+
+const box = { lock: (t) => `x${t}`, open: (t) => String(t).slice(1) };
+
+module.exports = { nodeHost, box };

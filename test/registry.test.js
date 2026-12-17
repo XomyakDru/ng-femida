@@ -17,9 +17,8 @@ Date.now = () => clock;
 const later = (h = 1) => { clock += h * H; };
 
 // Electron у звичайному Node: лише те, що api.js бере під час створення
-const electron = require.resolve('electron');
-require.cache[electron] = { id: electron, filename: electron, loaded: true, exports: { clipboard: {}, ClipboardItem: class {}, nativeImage: {}, safeStorage: {}, session: {}, BrowserWindow: class {} } };
 const { createApi } = require('../src/api');
+const { nodeHost, box } = require('./node-host');
 
 function setup(position = 'kau') {
   const store = new Store();
@@ -142,11 +141,11 @@ test('вивантаження в Excel: журнал, кадри, справи'
   const { store, sign } = setup();
   sign('hr_hire', { person: { name: '=Злий Жартівник', passport: '401' }, to: 'trainee' });
   sign('hr_reprimand', { person: { name: '=Злий Жартівник', passport: '401' }, from: 'trainee', kind: 'written', had: 0, violation: 'Запізнення; двічі' });
-  const app = { getPath: () => dir, getVersion: () => '1.2.0' };
-  const { actions } = createApi({ store, app, shell: {}, dialog: {}, window: () => null, notify: () => {}, changed: () => {}, request: async () => { throw new Error('offline'); } });
+  const info = { documents: dir, userData: dir, temp: path.join(dir, 'tmp'), version: '1.2.0', os: 'Windows' };
+  const { actions } = createApi({ store, host: nodeHost().host, info, box, notify: () => {}, changed: () => {}, request: async () => { throw new Error('offline'); } });
   const read = (f) => fs.readFileSync(f, 'utf8');
 
-  const j = actions.exportCsv({ what: 'journal' });
+  const j = await actions.exportCsv({ what: 'journal' });
   assert.equal(j.count, 2);
   assert.equal(path.dirname(j.file), path.join(dir, 'Феміда NG'));
   assert.match(path.basename(j.file), /^Журнал — Уряд \d\d\.\d\d\.\d{4}\.csv$/);
@@ -155,7 +154,7 @@ test('вивантаження в Excel: журнал, кадри, справи'
   assert.equal(text.split('\r\n').length, 4);
   assert.match(text, /\r\nРОЗ-002;[\d. :]+;Догана або зауваження;Про дисциплінарне стягнення: =Злий Жартівник;Ольга Чернетка;чинний;/);
 
-  const r = actions.exportCsv({ what: 'registry' });
+  const r = await actions.exportCsv({ what: 'registry' });
   assert.equal(r.count, 1);
   assert.match(read(r.file), /\r\n'=Злий Жартівник;401;Стажер \(апарат ДВВ\);на службі;РОЗ-002;1;;2;/);
   assert.equal(actions.registry().people.length, 1);
@@ -163,16 +162,16 @@ test('вивантаження в Excel: журнал, кадри, справи'
   assert.throws(() => actions.registryPerson({ key: 'pp:0' }), /немає/);
 
   store.data.settings.side = 'court';
-  const c = actions.exportCsv({ what: 'cases' });
+  const c = await actions.exportCsv({ what: 'cases' });
   assert.equal(c.count, 0);
   assert.ok(read(c.file).startsWith('﻿Номер;Назва;Вид;Стан;'));
-  assert.throws(() => actions.exportCsv({ what: 'people' }), /Невідома таблиця/);
+  await assert.rejects(actions.exportCsv({ what: 'people' }), /Невідома таблиця/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('звіт про проблему: надсилається та помилка, яку показало вікно, ще раз очищена', async () => {
   const { store } = setup();
-  const app = { getPath: () => os.tmpdir(), getVersion: () => '1.2.0' };
+  const info = { documents: os.tmpdir(), userData: os.tmpdir(), temp: path.join(os.tmpdir(), 'femida-t'), version: '1.2.0', os: 'Windows' };
   let last = 'Впишіть номер.';
   const sent = [];
   const request = async (url, init) => {
@@ -180,7 +179,7 @@ test('звіт про проблему: надсилається та помил
     sent.push({ body: JSON.parse(init.body), auth: init.headers.Authorization });
     return Response.json({});
   };
-  const { actions } = createApi({ store, app, shell: {}, dialog: {}, window: () => null, notify: () => {}, changed: () => {}, lastError: () => last, request });
+  const { actions } = createApi({ store, host: nodeHost().host, info, box, notify: () => {}, changed: () => {}, lastError: () => last, request });
   const shown = actions.problemInfo();
   assert.equal(shown.error, 'Впишіть номер.');
   // Поки вікно відкрите, сталася інша помилка — надсилається показана

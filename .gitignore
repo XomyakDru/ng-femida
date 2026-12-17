@@ -5,3 +5,6 @@ dist/
 # Закритий ключ пакета правил (server/tools/sign-rules.mjs --init): лише у власника
 *.pem
 rules-key*
+src-tauri/target/
+src-tauri/gen/
+src/ui/core.bundle.js

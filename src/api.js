@@ -5,7 +5,8 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG } = require('./engine/util');
+const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG, uid } = require('./engine/util');
+const { CAST_MAX } = require('./engine/store');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
@@ -29,6 +30,15 @@ const passport = (raw) => {
   const v = normPassport(raw);
   must(!v || PASSPORT_RE.test(v), 'Номер паспорта — лише цифри, від 1 до 7 знаків.');
   return v;
+};
+/** Ім’я, паспорт і посада персонажа — однаково для профілю й нового персонажа. */
+const person = (side, { name, passport: raw, position, ministry }) => {
+  must(SIDES[side], 'Оберіть орган.');
+  must(SIDES[side].positions.includes(position), 'Оберіть посаду.');
+  must(position !== 'dep_min' || MINISTRIES[ministry], 'Оберіть міністерство.');
+  const n = clean(name, 60);
+  must(n, 'Вкажіть ім’я та прізвище.');
+  return { name: n, passport: passport(raw), position, ministry: position === 'dep_min' ? ministry : null };
 };
 const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const fileName = (s) => String(s).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/, '').slice(0, 80) || 'Документ';
@@ -140,7 +150,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [
-    ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
+    ...store.list('people'), ...Object.values(settings().profiles), ...Object.values(settings().cast).flat(), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
   // Помилка для звіту: без імен, пошти, посилань і шляхів
   const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
@@ -197,14 +207,41 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       settings().side = side;
       store.save();
     },
-    saveProfile({ side, name, passport: raw, position, ministry }) {
-      must(SIDES[side], 'Оберіть орган.');
-      must(SIDES[side].positions.includes(position), 'Оберіть посаду.');
-      must(position !== 'dep_min' || MINISTRIES[ministry], 'Оберіть міністерство.');
-      const n = clean(name, 60);
-      must(n, 'Вкажіть ім’я та прізвище.');
-      Object.assign(settings().profiles[side], { name: n, passport: passport(raw), position, ministry: position === 'dep_min' ? ministry : null });
+    saveProfile({ side, ...fields }) {
+      Object.assign(settings().profiles[side], person(side, fields));
       settings().side = side;
+      store.save();
+    },
+
+    // ---------- кілька персонажів в одному органі ----------
+    /** Новий персонаж стає поточним, попередній чекає в списку. Журнал і нумерація органу спільні. */
+    addCharacter({ side, ...fields }) {
+      const fresh = person(side, fields);
+      const list = settings().cast[side];
+      must(list.length < CAST_MAX, `Персонажів в одному органі може бути до ${CAST_MAX + 1}.`);
+      const cur = settings().profiles[side];
+      if (cur.name) list.push({ id: uid(), ...cur });
+      settings().profiles[side] = { ...cur, ...fresh, signature: null, seal: null };
+      settings().side = side;
+      store.save();
+    },
+    switchCharacter({ side, id }) {
+      must(SIDES[side], 'Оберіть орган.');
+      const list = settings().cast[side];
+      const i = list.findIndex((p) => p.id === id);
+      must(i >= 0, 'Такого персонажа вже немає.');
+      const { id: _, ...next } = list[i];
+      const cur = settings().profiles[side];
+      list.splice(i, 1, ...(cur.name ? [{ id, ...cur }] : []));
+      settings().profiles[side] = { ...cur, ...next };
+      settings().side = side;
+      store.save();
+    },
+    removeCharacter({ side, id }) {
+      must(SIDES[side], 'Оберіть орган.');
+      const list = settings().cast[side];
+      must(list.some((p) => p.id === id), 'Такого персонажа вже немає.');
+      settings().cast[side] = list.filter((p) => p.id !== id);
       store.save();
     },
     /** kind: signature | seal; image = null — повернути стандартний вигляд. */

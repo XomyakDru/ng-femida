@@ -255,6 +255,20 @@ async function run() {
   assert.ok(issue.searchParams.get('os'));
   sys.onOpen = null;
 
+  // Другий персонаж в органі: додається вікном, стає поточним, перший чекає у списку й повертається
+  await js("await UI.go('settings')");
+  const castFirst = await js('return UI.state.settings.profiles[UI.state.settings.side].name');
+  await click('[data-a=cast]');
+  await fill('.box [name=name]', 'Марія Друга');
+  await shot('10-cast-new');
+  await click('.box [data-ok]');
+  await until("!document.querySelector('.box') && document.querySelector('.who b').textContent === 'Марія Друга'", 'новий персонаж у меню');
+  await until(`document.querySelector('[data-cast]').textContent.includes(${JSON.stringify(castFirst)})`, 'перший персонаж у списку');
+  await shot('10-cast');
+  await click('[data-cast-go]');
+  await until(`document.querySelector('.who b').textContent === ${JSON.stringify(castFirst)}`, 'повернулися до першого');
+  assert.ok(await js("return document.querySelector('[data-cast]').textContent.includes('Марія Друга')"));
+
   // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
   const soon = await call('saveCase', { kind: 'civil', court: 'appeal', title: 'Позов про поновлення на посаді', plaintiffName: 'Ганна Позивач', status: 'hearing', hearingAt: Date.now() + 5 * 3600e3, hearingPlace: 'Капітолій' });
   await js("await UI.go('create')");

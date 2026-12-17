@@ -27,8 +27,7 @@
     if (ready) $('[data-back]', root).onclick = () => UI.go('create');
   };
 
-  const profileFields = (side) => {
-    const p = UI.state.settings.profiles[side];
+  const profileFields = (side, p = UI.state.settings.profiles[side]) => {
     const { positions, sides, ministries } = UI.state.meta;
     return `<label class="f"><span class="l">Ім’я та прізвище <span class="req">*</span></span><input name="name" maxlength="60" value="${esc(p.name)}"></label>
       <label class="f"><span class="l">Номер паспорта</span><input name="passport" maxlength="10" inputmode="numeric" value="${esc(p.passport)}"></label>
@@ -347,7 +346,10 @@
   Pages.settings = (root) => {
     const { settings, version, rules = {} } = UI.state;
     root.innerHTML = `${head('Налаштування')}<div class="two">
-      <form class="card" data-me><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
+      <div><form class="card" data-me style="margin-bottom:16px"><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
+      <section class="card" data-cast><h2>Персонажі</h2><p>Якщо граєте кількома персонажами в цьому органі. Журнал і нумерація спільні, підпис і печатка в кожного свої.</p>
+        ${(settings.cast?.[settings.side] ?? []).length ? `<div class="list" style="margin-bottom:12px">${settings.cast[settings.side].map((c) => `<div class="entry"><span class="t"><b>${esc(c.name)}</b><small>${esc(UI.posTitle(c))}</small></span><button class="btn sm" data-cast-go="${esc(c.id)}">Перейти</button><button class="btn sm ghost" data-cast-drop="${esc(c.id)}" title="Видалити персонажа" aria-label="Видалити персонажа">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
+        <button class="btn" data-a="cast">${UI.icon('plus')}Додати персонажа</button></section></div>
       <div><form class="card" data-set style="margin-bottom:16px"><h2>Бланк</h2><p>Де оприлюднюються документи. Ця фраза стоїть унизу бланка й у тексті судових рішень.</p>
         <label class="f"><span class="l">Підписано / оприлюднено</span><input name="phrase" maxlength="120" value="${esc(settings.phrase)}" placeholder="на Державному порталі штату NG"></label>
         <label class="check" style="margin-bottom:12px"><input type="checkbox"${settings.verify ? ' checked' : ''}><span>Друкувати код перевірки. За ним документ можна знайти у вашому журналі.</span></label><button class="btn pri">Зберегти</button></form>
@@ -368,7 +370,37 @@
     wireProfile($('[data-me]', root));
     $('[data-me]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveProfile', { side: settings.side, ...UI.read(e.target) })); };
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
+    for (const b of $$('[data-cast-go]', root)) {
+      b.onclick = () => UI.busy(b, async () => {
+        if ((await UI.call('switchCharacter', { side: settings.side, id: b.dataset.castGo })) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast(`Тепер ви — ${UI.state.settings.profiles[settings.side].name}.`);
+      });
+    }
+    for (const b of $$('[data-cast-drop]', root)) {
+      b.onclick = async () => {
+        const c = settings.cast[settings.side].find((x) => x.id === b.dataset.castDrop);
+        if (!c || !(await UI.confirm('Видалити персонажа?', `${c.name} зникне зі списку. Документи, які він уже підписав, лишаться в журналі.`, 'Видалити', true))) return;
+        if ((await UI.call('removeCharacter', { side: settings.side, id: c.id })) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+      };
+    }
     const acts = {
+      cast: async () => {
+        const blank = { name: '', passport: '', position: UI.state.meta.sides[settings.side].positions[0], ministry: null };
+        const ok = await UI.modal({
+          title: 'Новий персонаж', ok: 'Додати й перейти',
+          html: `${profileFields(settings.side, blank)}<p class="small muted">Поточний персонаж лишиться у списку, до нього можна повернутися.</p>`,
+          onOpen: (b) => { wireProfile(b); $('[name=name]', b).focus(); },
+          onOk: async (b) => (await UI.call('addCharacter', { side: settings.side, ...UI.read(b) })) !== undefined,
+        });
+        if (!ok) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast(`Тепер ви — ${UI.state.settings.profiles[settings.side].name}. Підпис і печатку можна додати в «Підпис і печатки».`);
+      },
       report: async () => {
         const info = await UI.call('problemInfo');
         if (!info) return;

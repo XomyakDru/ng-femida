@@ -12,7 +12,7 @@ const { SIDES } = require('../src/engine/positions');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const LIBRARY = new URL(require('../package.json').libraryUrl).host;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -254,6 +254,47 @@ async function run() {
   assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error'), issue.searchParams.get('steps')], ['bug.yml', VERSION, 'Впишіть номер.', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.']);
   assert.ok(issue.searchParams.get('os'));
   sys.onOpen = null;
+
+  // Другий персонаж в органі: додається вікном, стає поточним, перший чекає у списку й повертається
+  await js("await UI.go('settings')");
+  const castFirst = await js('return UI.state.settings.profiles[UI.state.settings.side].name');
+  await click('[data-a=cast]');
+  await fill('.box [name=name]', 'Марія Друга');
+  await shot('10-cast-new');
+  await click('.box [data-ok]');
+  await until("!document.querySelector('.box') && document.querySelector('.who b').textContent === 'Марія Друга'", 'новий персонаж у меню');
+  await until(`document.querySelector('[data-cast]').textContent.includes(${JSON.stringify(castFirst)})`, 'перший персонаж у списку');
+  await shot('10-cast');
+  await click('[data-cast-go]');
+  await until(`document.querySelector('.who b').textContent === ${JSON.stringify(castFirst)}`, 'повернулися до першого');
+  assert.ok(await js("return document.querySelector('[data-cast]').textContent.includes('Марія Друга')"));
+
+  // Файл переносу з паролем: зберігається, у файлі нічого не видно, відкривається лише з правильним паролем
+  const moved = 'C:\\t\\перенос.femida';
+  sys.dialogs.push(moved);
+  await click('[data-a=transfer]');
+  await fill('.box [name=password]', 'пароль-123');
+  await fill('.box [name=again]', 'пароль-12');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('Паролі не збігаються')", 'різні паролі');
+  await fill('.box [name=again]', 'пароль-123');
+  await shot('10-transfer');
+  await click('.box [data-ok]');
+  await until("!document.querySelector('.box') && document.querySelector('#toasts').textContent.includes('Файл переносу збережено')", 'файл переносу');
+  const movedText = fs.readFileSync(path.join(dir, 'перенос.femida'), 'utf8');
+  assert.ok(movedText.includes('femida-transfer') && !movedText.includes(castFirst), 'файл зашифровано');
+  const docsBefore = await js('return UI.state.docs.length');
+  sys.dialogs.push(moved);
+  await click('[data-a=restore]');
+  await click('.box [data-ok]');
+  await until("document.querySelector('.box [name=password]')", 'питає пароль');
+  await fill('.box [name=password]', 'не той');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('Неправильний пароль')", 'неправильний пароль');
+  await fill('.box [name=password]', 'пароль-123');
+  await click('.box [data-ok]');
+  await until("document.querySelector('#toasts').textContent.includes('Дані відновлено')", 'дані з файлу переносу');
+  assert.equal(await js('return UI.state.docs.length'), docsBefore);
 
   // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
   const soon = await call('saveCase', { kind: 'civil', court: 'appeal', title: 'Позов про поновлення на посаді', plaintiffName: 'Ганна Позивач', status: 'hearing', hearingAt: Date.now() + 5 * 3600e3, hearingPlace: 'Капітолій' });

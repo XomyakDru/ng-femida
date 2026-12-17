@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
-const { SIDES } = require('./positions');
+const { SIDES, MINISTRIES } = require('./positions');
 
 const PHRASE = 'на Державному порталі штату NG';
 const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs'];
@@ -17,11 +17,33 @@ const ID = /^[\w:-]{1,40}$/;
 const KEY = /^[0-9a-f]{16}$/;
 const EXT = { png: 'png', jpeg: 'jpg', webp: 'webp' };
 
-const profiles = (saved) => Object.fromEntries(Object.entries(SIDES).map(([k, s]) => [k, { name: '', passport: '', position: s.positions[0], ministry: null, signature: null, seal: null, ...saved?.[k] }]));
+// Інші персонажі в органі: профіль без «активного» місця, перемикаються в налаштуваннях
+const CAST_MAX = 10;
+const imageKey = (v) => (typeof v === 'string' && v && v.length <= 200 ? v : null);
+// Лише відомі поля: зайве з файлу (наприклад, id) не потрапляє в профіль
+const personOf = (side, p) => {
+  const position = SIDES[side].positions.includes(p?.position) ? p.position : SIDES[side].positions[0];
+  return {
+    name: typeof p?.name === 'string' ? p.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '',
+    passport: typeof p?.passport === 'string' ? p.passport.slice(0, 20) : '',
+    position, ministry: position === 'dep_min' && typeof p?.ministry === 'string' && Object.hasOwn(MINISTRIES, p.ministry) ? p.ministry : null,
+    signature: imageKey(p?.signature), seal: imageKey(p?.seal),
+  };
+};
+const cast = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => {
+  const seen = new Set();
+  const list = (Array.isArray(saved?.[k]) ? saved[k] : [])
+    .filter((p) => isObject(p) && typeof p.id === 'string' && ID.test(p.id) && !seen.has(p.id) && seen.add(p.id) && SIDES[k].positions.includes(p.position))
+    .map((p) => ({ id: p.id, ...personOf(k, p) }))
+    .filter((p) => p.name)
+    .slice(0, CAST_MAX);
+  return [k, list];
+}));
+const profiles = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => [k, personOf(k, isObject(saved?.[k]) ? saved[k] : {})]));
 const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),
-  settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles() },
+  settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
   // Вхід у бібліотеку зразків, зашифрований
   library: '',
   // Пакет правил, як його підписав власник (див. engine/rules.js): працює й без інтернету; off — id пакета, від якого відмовилися
@@ -53,7 +75,7 @@ function revive(raw) {
   out.settings = {
     side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null,
     phrase: typeof s.phrase === 'string' ? s.phrase : PHRASE, verify: s.verify !== false, exportDir: typeof s.exportDir === 'string' ? s.exportDir : '', autostart: s.autostart === true,
-    profiles: profiles(s.profiles),
+    profiles: profiles(s.profiles), cast: cast(s.cast),
   };
   return out;
 }
@@ -216,4 +238,4 @@ class Store {
   }
 }
 
-module.exports = { Store, PHRASE };
+module.exports = { Store, PHRASE, CAST_MAX, revive };

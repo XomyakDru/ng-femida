@@ -101,3 +101,56 @@ jobs:
           name: ng-femida-windows
           path: src-tauri/target/release/bundle/nsis/
           retention-days: 7
+
+  # Збірка для macOS (Apple Silicon та Intel в одному застосунку) і самоперевірка справжнім рушієм WebKit
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: npm ci
+      - name: Rust
+        working-directory: src-tauri
+        run: |
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo clippy --locked -- -D warnings
+          cargo test --locked --lib
+      - name: Збірка
+        run: |
+          rm -rf src-tauri/target/universal-apple-darwin/release/bundle
+          npx tauri build --bundles app,dmg --target universal-apple-darwin --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Самоперевірка
+        run: |
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/NG Femida.app"
+          lipo -archs "$app/Contents/MacOS/NG Femida"
+          out="$RUNNER_TEMP/selftest"
+          mkdir -p "$out"
+          "$app/Contents/MacOS/NG Femida" "--selftest=$out" &
+          pid=$!
+          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then kill -9 $pid; echo "::error::Застосунок не завершився за 2 хвилини"; exit 1; fi
+          ls -la "$out"
+          if [ -f "$out/error.txt" ]; then cat "$out/error.txt"; exit 1; fi
+          [ -f "$out/ok.txt" ] || { echo "::error::Немає результату самоперевірки"; exit 1; }
+          size="$(sips -g pixelWidth -g pixelHeight "$out/sheet-1.png" | awk '/pixel/ { printf "%s ", $2 }')"
+          echo "Аркуш: $size"
+          [ "$size" = "1588 2246 " ] || { echo "::error::Аркуш не того розміру"; exit 1; }
+          [ "$(stat -f%z "$out/sheet.pdf")" -gt 10000 ] || { echo "::error::PDF замалий"; exit 1; }
+          cp "$out"/* src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ng-femida-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+          retention-days: 7

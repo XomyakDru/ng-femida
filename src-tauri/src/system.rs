@@ -171,7 +171,31 @@ fn set_autostart(on: bool) {
             let _ = run.delete_value("NG Femida");
         }
     }
-    #[cfg(not(windows))]
+    // macOS: агент входу користувача (~/Library/LaunchAgents) — запуск у трей після входу в систему
+    #[cfg(target_os = "macos")]
+    {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let plist = std::path::PathBuf::from(home).join("Library/LaunchAgents/ng.femida.app.plist");
+        if on {
+            if let Ok(exe) = std::env::current_exe() {
+                let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                let body = format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>ng.femida.app</string><key>ProgramArguments</key><array><string>{}</string><string>--tray</string></array><key>RunAtLoad</key><true/></dict></plist>\n",
+                    esc(&exe.to_string_lossy())
+                );
+                if let Some(dir) = plist.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&plist, body);
+            }
+        } else {
+            let _ = std::fs::remove_file(&plist);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = on;
 }
 
@@ -187,7 +211,15 @@ pub fn show_toast(app: &AppHandle, title: &str, body: &str, doc: Option<String>)
             Ok(())
         }).show();
     }
-    #[cfg(not(windows))]
+    // macOS: звичайне сповіщення системи (натискання відкриває застосунок)
+    #[cfg(target_os = "macos")]
+    {
+        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("display notification \"{}\" with title \"{}\"", q(body), q(title));
+        let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn();
+        let _ = (app, doc, IDENT);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (app, title, body, doc, IDENT);
 }
 
@@ -222,7 +254,7 @@ pub fn prepare_drag(window: WebviewWindow, app: AppHandle, id: String, files: Ve
 }
 
 pub fn start_drag(window: &WebviewWindow, item: DragFiles) -> Res<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let w = window.clone();
         window
@@ -231,7 +263,7 @@ pub fn start_drag(window: &WebviewWindow, item: DragFiles) -> Res<()> {
             })
             .map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (window, item);
         Ok(())

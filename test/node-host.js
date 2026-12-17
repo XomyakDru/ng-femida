@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 function nodeHost() {
-  const sys = { opened: [], clipboard: {} };
+  const sys = { opened: [], clipboard: {}, saves: [], opens: [] };
   const host = {
     write: async (p, data) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); },
     read: async (p) => fs.readFileSync(p, 'utf8'),
@@ -12,6 +12,9 @@ function nodeHost() {
     remove: async (p) => { fs.rmSync(p, { recursive: true, force: true }); },
     openUrl: async (url) => { sys.opened.push(url); },
     clipText: async (text) => { sys.clipboard.text = text; },
+    // Діалоги «Зберегти» й «Відкрити»: наступна відповідь із черги, порожньо — людина скасувала
+    save: async () => sys.saves.shift() ?? null,
+    open: async () => sys.opens.shift() ?? null,
   };
   return { host, sys };
 }

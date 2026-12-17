@@ -5,7 +5,9 @@ const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
 const { POS, MINISTRIES, SIDES } = require('./engine/positions');
-const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG } = require('./engine/util');
+const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG, uid } = require('./engine/util');
+const { CAST_MAX } = require('./engine/store');
+const { seal, unseal, isSealed, MIN: TRANSFER_MIN } = require('./engine/transfer');
 const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
@@ -29,6 +31,15 @@ const passport = (raw) => {
   const v = normPassport(raw);
   must(!v || PASSPORT_RE.test(v), 'Номер паспорта — лише цифри, від 1 до 7 знаків.');
   return v;
+};
+/** Ім’я, паспорт і посада персонажа — однаково для профілю й нового персонажа. */
+const person = (side, { name, passport: raw, position, ministry }) => {
+  must(SIDES[side], 'Оберіть орган.');
+  must(SIDES[side].positions.includes(position), 'Оберіть посаду.');
+  must(position !== 'dep_min' || MINISTRIES[ministry], 'Оберіть міністерство.');
+  const n = clean(name, 60);
+  must(n, 'Вкажіть ім’я та прізвище.');
+  return { name: n, passport: passport(raw), position, ministry: position === 'dep_min' ? ministry : null };
 };
 const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const fileName = (s) => String(s).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/, '').slice(0, 80) || 'Документ';
@@ -140,7 +151,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [
-    ...store.list('people'), ...Object.values(settings().profiles), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
+    ...store.list('people'), ...Object.values(settings().profiles), ...Object.values(settings().cast).flat(), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
   // Помилка для звіту: без імен, пошти, посилань і шляхів
   const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
@@ -179,12 +190,25 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     },
   };
 
+  // Файл переносу, що чекає на пароль
+  let pending = null;
+  const adopt = (raw) => {
+    // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
+    const keep = { ...store.data.rules };
+    store.replace(raw);
+    store.data.rules = keep;
+    store.save();
+    rules.load();
+    changed();
+    return true;
+  };
+
   const actions = {
     state() {
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: meta(), rules: rules.info(), version: info.version, update: update(), ready: docs.ready(), dataDir: info.userData,
+        meta: meta(), rules: rules.info(), version: info.version, os: /^macos/i.test(info.os ?? '') ? 'macOS' : 'Windows', update: update(), ready: docs.ready(), dataDir: info.userData,
         settings: { ...s, exportDir: s.exportDir || defaultDir(), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
         drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
@@ -197,14 +221,42 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       settings().side = side;
       store.save();
     },
-    saveProfile({ side, name, passport: raw, position, ministry }) {
-      must(SIDES[side], 'Оберіть орган.');
-      must(SIDES[side].positions.includes(position), 'Оберіть посаду.');
-      must(position !== 'dep_min' || MINISTRIES[ministry], 'Оберіть міністерство.');
-      const n = clean(name, 60);
-      must(n, 'Вкажіть ім’я та прізвище.');
-      Object.assign(settings().profiles[side], { name: n, passport: passport(raw), position, ministry: position === 'dep_min' ? ministry : null });
+    saveProfile({ side, ...fields }) {
+      Object.assign(settings().profiles[side], person(side, fields));
       settings().side = side;
+      store.save();
+    },
+
+    // ---------- кілька персонажів в одному органі ----------
+    /** Новий персонаж стає поточним, попередній чекає в списку. Журнал і нумерація органу спільні. */
+    addCharacter({ side, ...fields }) {
+      const fresh = person(side, fields);
+      const list = settings().cast[side];
+      const cur = settings().profiles[side];
+      must(list.length + (cur.name ? 1 : 0) <= CAST_MAX, `Персонажів в одному органі може бути до ${CAST_MAX + 1}.`);
+      if (cur.name) list.push({ ...cur, id: uid() });
+      settings().profiles[side] = { ...cur, ...fresh, signature: null, seal: null };
+      settings().side = side;
+      store.save();
+    },
+    switchCharacter({ side, id }) {
+      must(SIDES[side], 'Оберіть орган.');
+      const list = settings().cast[side];
+      const i = list.findIndex((p) => p.id === id);
+      must(i >= 0, 'Такого персонажа вже немає.');
+      const { id: _, ...next } = list[i];
+      const cur = settings().profiles[side];
+      list.splice(i, 1, ...(cur.name ? [{ ...cur, id }] : []));
+      settings().profiles[side] = { ...cur, ...next };
+      delete settings().profiles[side].id;
+      settings().side = side;
+      store.save();
+    },
+    removeCharacter({ side, id }) {
+      must(SIDES[side], 'Оберіть орган.');
+      const list = settings().cast[side];
+      must(list.some((p) => p.id === id), 'Такого персонажа вже немає.');
+      settings().cast[side] = list.filter((p) => p.id !== id);
       store.save();
     },
     /** kind: signature | seal; image = null — повернути стандартний вигляд. */
@@ -458,27 +510,46 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     libraryDesk: () => library.desk(),
     libraryDecide: ({ id, action, who }) => library.decide({ id, action, who }),
 
-    // ---------- резервна копія ----------
-    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли. */
-    async backup() {
-      const file = await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), 'Копія «Феміди NG»', 'json');
+    // ---------- резервна копія і перенос ----------
+    /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли.
+     * З паролем — файл переносу: зашифрований і разом з адресами каналів Discord (без пароля їх у файлі немає). */
+    async backup({ sealed = false, password = '' } = {}) {
+      // Файл переносу без пароля не стає тихо звичайною копією
+      if (sealed) must(String(password).length >= TRANSFER_MIN, `Пароль — щонайменше ${TRANSFER_MIN} знаків.`);
+      const day = new Date().toISOString().slice(0, 10);
+      const file = sealed
+        ? await host.save('Файл переносу', path.join(await exportDir(), `Феміда NG — перенос ${day}.femida`), 'Файл переносу «Феміди NG»', 'femida')
+        : await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${day}.json`), 'Копія «Феміди NG»', 'json');
       if (!file) return null;
-      await host.write(file, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
-      return { file };
+      const hooks = (t) => (sealed && t.kind === 'webhook' && t.secret ? { hook: box.open(t.secret) || null } : {});
+      const data = { ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null, ...hooks(t) })) };
+      await host.write(file, sealed ? await seal(data, password) : JSON.stringify(data));
+      return { file, sealed };
     },
+    /** Звичайна копія відновлюється одразу; файл переносу спершу просить пароль (restoreUnlock). */
     async restore() {
-      const file = await host.open('Відновити з копії', 'Копія «Феміди NG»', 'json');
+      pending = null;
+      const file = await host.open('Відновити з копії або файлу переносу', 'Копія або файл переносу «Феміди NG»', 'json,femida');
       if (!file) return false;
       let raw = null;
       try { raw = JSON.parse(await host.read(file)); } catch { /* пояснення дасть перевірка */ }
-      // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
-      const keep = { ...store.data.rules };
-      store.replace(raw);
-      store.data.rules = keep;
-      store.save();
-      rules.load();
-      changed();
-      return true;
+      if (isSealed(raw)) {
+        pending = raw;
+        return { locked: true };
+      }
+      pending = null;
+      return adopt(raw);
+    },
+    restoreCancel() { pending = null; },
+    async restoreUnlock({ password }) {
+      must(pending, 'Спершу оберіть файл переносу.');
+      const raw = await unseal(pending, password);
+      pending = null;
+      // Адреси каналів шифруються ключем цього комп’ютера
+      if (raw && Array.isArray(raw.targets)) {
+        raw.targets = raw.targets.filter((t) => t && typeof t === 'object').map(({ hook, ...t }) => ({ ...t, secret: typeof hook === 'string' && hook ? box.lock(hook) : null }));
+      }
+      return adopt(raw);
     },
 
     // ---------- звіт про проблему ----------

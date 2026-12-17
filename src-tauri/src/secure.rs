@@ -13,10 +13,12 @@ pub fn secrets(window: WebviewWindow, app: AppHandle) -> Res<serde_json::Value> 
     let dir = crate::host::data_dir(&app);
     let file = dir.join("femida.key");
     let key = match std::fs::read(&file) {
-        Ok(raw) => match dpapi::unprotect(&raw).ok().filter(|k| k.len() == 32) {
-            Some(k) => k,
+        Ok(raw) => match dpapi::unprotect(&raw) {
+            Ok(k) if k.len() == 32 => k,
+            // macOS: Зв’язку ключів зараз не відкрити (людина не дозволила) — не затираємо ключ, спробуємо наступного разу
+            Err(e) if e.starts_with('!') => return Err(e[1..].to_string()),
             // Ключ іншого облікового запису Windows чи пошкоджений: відкладаємо його, а не затираємо
-            None => {
+            _ => {
                 let _ = std::fs::rename(&file, dir.join(format!("femida.key.broken-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))));
                 new_key(&dir, &file)?
             }
@@ -84,7 +86,30 @@ mod dpapi {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: сам ключ лежить у Зв’язці ключів (Keychain) користувача, у femida.key — лише назва запису.
+#[cfg(target_os = "macos")]
+mod dpapi {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+    const SERVICE: &str = "ng.femida.app";
+    const MARK: &[u8] = b"keychain:";
+
+    pub fn protect(d: &[u8]) -> Result<Vec<u8>, String> {
+        let mut id = [0u8; 8];
+        super::getrandom(&mut id)?;
+        let account = format!("femida.key.{}", id.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        set_generic_password(SERVICE, &account, d).map_err(|e| e.to_string())?;
+        Ok([MARK, account.as_bytes()].concat())
+    }
+    pub fn unprotect(d: &[u8]) -> Result<Vec<u8>, String> {
+        let account = std::str::from_utf8(d.strip_prefix(MARK).ok_or("не ключ macOS")?).map_err(|e| e.to_string())?;
+        get_generic_password(SERVICE, account).map_err(|e| {
+            // -25300 errSecItemNotFound: ключа справді немає; решта (відмова, заблоковано) — спробувати пізніше
+            if e.code() == -25300 { e.to_string() } else { format!("!Немає доступу до Зв’язки ключів macOS: {e}") }
+        })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod dpapi {
     pub fn protect(_d: &[u8]) -> Result<Vec<u8>, String> {
         Err("лише Windows".into())

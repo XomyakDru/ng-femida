@@ -41,7 +41,15 @@ const PICK = {
  * docs — підписані документи органу; people — довідник; me(side) — профіль власника (для «me:…»); at — зараз.
  * Повертає { rows, audit, persons: Map(ключ → { ...рядок, history, audit }) }.
  */
-function buildRegistry({ docs, people = [], me = () => null, at = Date.now() }) {
+function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.now() }) {
+  // «me:орган» у підписаному документі — той персонаж, що підписував (meAs), а не теперішній
+  const freeze = (v, id, as, depth = 0) => {
+    if (v === id) return { name: as.name, passport: as.passport };
+    if (depth > 4 || !v || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x) => freeze(x, id, as, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, freeze(x, id, as, depth + 1)]));
+  };
+  const docs = signed.map((d) => (d.meAs && d.meAs.name ? { ...d, fields: freeze(d.fields, `me:${d.side}`, d.meAs) } : d));
   const byId = new Map(people.map((p) => [p.id, p]));
   const clean = (s) => String(s).replace(/\s+/g, ' ').trim();
   const who = (w) => {

@@ -3,6 +3,7 @@
 import { Buffer } from 'buffer';
 import { gcm } from '@noble/ciphers/aes.js';
 import vfs from './shims/fs.js';
+import pathShim from './shims/path.js';
 
 const { Store } = require('../engine/store');
 const { createApi } = require('../api');
@@ -98,13 +99,16 @@ function makeBox({ key, legacy }) {
 }
 
 // Дії, помилок яких людина не бачить (фонові або тихі), і сам звіт: їхня помилка не стає «останньою»
-const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library']);
+const QUIET = new Set(['reportProblem', 'problemInfo', 'saveDraft', 'sampleTaken', 'searchDocs', 'mySamples', 'library', 'restoreUnlock']);
+// restoreUnlock: неправильний пароль — не збій застосунку, у звіт про проблему не йде
 
 async function start() {
   const [info, preload, secrets] = await Promise.all([call('paths'), call('fs_preload'), call('secrets')]);
+  // macOS: шляхи з «/»
+  pathShim.setPosix(/^(macos|linux)\b/i.test(String(info.os)));
   const push = (name, arg = null) => call('push', { name, arg }).catch(() => {});
   vfs.init(host, preload, (e) => push('toast', `Не вдалося зберегти дані: ${e.message}`));
-  const store = new Store(`${preload.dir}\\femida.json`);
+  const store = new Store(pathShim.join(preload.dir, 'femida.json'));
   let update = '';
   let lastError = '';
   let active = 0;
@@ -195,15 +199,15 @@ async function selftest(dir) {
     const docs = new Docs(mem, new Court(mem));
     const { doc } = docs.preview({ type: 'hr_hire', input: { person: { name: 'Тест Тестовий', passport: '2' }, to: 'trainee' } });
     const pngs = await host.render('png', doc);
-    for (const [i, png] of pngs.entries()) await host.write(`${dir}\\sheet-${i + 1}.png`, Buffer.from(png, 'base64'));
+    for (const [i, png] of pngs.entries()) await host.write(pathShim.join(dir, `sheet-${i + 1}.png`), Buffer.from(png, 'base64'));
     const [pdf] = await host.render('pdf', doc);
-    await host.write(`${dir}\\sheet.pdf`, Buffer.from(pdf, 'base64'));
+    await host.write(pathShim.join(dir, `sheet.pdf`), Buffer.from(pdf, 'base64'));
     const box = makeBox(await call('secrets'));
     if (box.open(box.lock('перевірка')) !== 'перевірка') throw new Error('шифрування');
-    await host.write(`${dir}\\ok.txt`, `pages=${pngs.length}`);
+    await host.write(pathShim.join(dir, `ok.txt`), `pages=${pngs.length}`);
     code = 0;
   } catch (e) {
-    await host.write(`${dir}\\error.txt`, String(e?.stack ?? e)).catch(() => {});
+    await host.write(pathShim.join(dir, `error.txt`), String(e?.stack ?? e)).catch(() => {});
   }
   await call('exit_app', { code });
 }

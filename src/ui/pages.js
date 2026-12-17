@@ -27,8 +27,7 @@
     if (ready) $('[data-back]', root).onclick = () => UI.go('create');
   };
 
-  const profileFields = (side) => {
-    const p = UI.state.settings.profiles[side];
+  const profileFields = (side, p = UI.state.settings.profiles[side]) => {
     const { positions, sides, ministries } = UI.state.meta;
     return `<label class="f"><span class="l">Ім’я та прізвище <span class="req">*</span></span><input name="name" maxlength="60" value="${esc(p.name)}"></label>
       <label class="f"><span class="l">Номер паспорта</span><input name="passport" maxlength="10" inputmode="numeric" value="${esc(p.passport)}"></label>
@@ -347,12 +346,15 @@
   Pages.settings = (root) => {
     const { settings, version, rules = {} } = UI.state;
     root.innerHTML = `${head('Налаштування')}<div class="two">
-      <form class="card" data-me><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
+      <div><form class="card" data-me style="margin-bottom:16px"><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
+      <section class="card" data-cast><h2>Персонажі</h2><p>Якщо граєте кількома персонажами в цьому органі. Журнал і нумерація спільні, підпис і печатка в кожного свої.</p>
+        ${(settings.cast?.[settings.side] ?? []).length ? `<div class="list" style="margin-bottom:12px">${settings.cast[settings.side].map((c) => `<div class="entry"><span class="t"><b>${esc(c.name)}</b><small>${esc(UI.posTitle(c))}</small></span><button class="btn sm" data-cast-go="${esc(c.id)}">Перейти</button><button class="btn sm ghost" data-cast-drop="${esc(c.id)}" title="Видалити персонажа" aria-label="Видалити персонажа">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
+        <button class="btn" data-a="cast">${UI.icon('plus')}Додати персонажа</button></section></div>
       <div><form class="card" data-set style="margin-bottom:16px"><h2>Бланк</h2><p>Де оприлюднюються документи. Ця фраза стоїть унизу бланка й у тексті судових рішень.</p>
         <label class="f"><span class="l">Підписано / оприлюднено</span><input name="phrase" maxlength="120" value="${esc(settings.phrase)}" placeholder="на Державному порталі штату NG"></label>
         <label class="check" style="margin-bottom:12px"><input type="checkbox"${settings.verify ? ' checked' : ''}><span>Друкувати код перевірки. За ним документ можна знайти у вашому журналі.</span></label><button class="btn pri">Зберегти</button></form>
       <section class="card" style="margin-bottom:16px"><h2>Папка для PNG і PDF</h2><p style="overflow-wrap:anywhere">${esc(settings.exportDir)}</p><div class="row"><button class="btn" data-a="dir">Змінити</button><button class="btn ghost" data-a="open">Відкрити</button></div></section>
-      <section class="card"><h2>Резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Ним же переносять дані на інший комп’ютер.</p><div class="row"><button class="btn" data-a="backup">Зберегти копію</button><button class="btn ghost" data-a="restore">Відновити з копії</button></div></section></div></div>
+      <section class="card"><h2>Перенос і резервна копія</h2><p>Один файл з усіма документами, справами, людьми та печатками. Щоб перенести дані на інший комп’ютер, збережіть файл переносу з паролем і відкрийте його там кнопкою «Відновити». Дані нікуди не надсилаються: файл ви переносите самі.</p><div class="row"><button class="btn" data-a="transfer">Файл переносу</button><button class="btn ghost" data-a="backup">Копія без пароля</button><button class="btn ghost" data-a="restore">Відновити</button></div></section></div></div>
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
       <div class="row" style="margin-top:22px" data-rules><span class="small muted grow" title="${esc(rules.notes || 'Назви посад, видів документів і посилання на закони, які оновлює власник застосунку без нового випуску')}">Правила: ${rules.id ? `пакет ${esc(rules.id)} від ${esc(dt(rules.at))}` : 'вбудовані'}</span>${rules.id ? '<button class="btn sm ghost" data-a="builtin" title="Назви й посилання стануть такими, як у цій версії застосунку, доки не вийде новіший пакет">Повернути вбудовані</button>' : ''}</div>
@@ -368,7 +370,37 @@
     wireProfile($('[data-me]', root));
     $('[data-me]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveProfile', { side: settings.side, ...UI.read(e.target) })); };
     $('[data-set]', root).onsubmit = async (e) => { e.preventDefault(); saved(await UI.call('saveSettings', { phrase: $('[name=phrase]', e.target).value, verify: $('[type=checkbox]', e.target).checked })); };
+    for (const b of $$('[data-cast-go]', root)) {
+      b.onclick = () => UI.busy(b, async () => {
+        if ((await UI.call('switchCharacter', { side: settings.side, id: b.dataset.castGo })) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast(`Тепер ви — ${UI.state.settings.profiles[settings.side].name}.`);
+      });
+    }
+    for (const b of $$('[data-cast-drop]', root)) {
+      b.onclick = async () => {
+        const c = settings.cast[settings.side].find((x) => x.id === b.dataset.castDrop);
+        if (!c || !(await UI.confirm('Видалити персонажа?', `${c.name} зникне зі списку. Документи, які він уже підписав, лишаться в журналі.`, 'Видалити', true))) return;
+        if ((await UI.call('removeCharacter', { side: settings.side, id: c.id })) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+      };
+    }
     const acts = {
+      cast: async () => {
+        const blank = { name: '', passport: '', position: UI.state.meta.sides[settings.side].positions[0], ministry: null };
+        const ok = await UI.modal({
+          title: 'Новий персонаж', ok: 'Додати й перейти',
+          html: `${profileFields(settings.side, blank)}<p class="small muted">Поточний персонаж лишиться у списку, до нього можна повернутися.</p>`,
+          onOpen: (b) => { wireProfile(b); $('[name=name]', b).focus(); },
+          onOk: async (b) => (await UI.call('addCharacter', { side: settings.side, ...UI.read(b) })) !== undefined,
+        });
+        if (!ok) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast(`Тепер ви — ${UI.state.settings.profiles[settings.side].name}. Підпис і печатку можна додати в «Підпис і печатки».`);
+      },
       report: async () => {
         const info = await UI.call('problemInfo');
         if (!info) return;
@@ -396,10 +428,33 @@
         UI.toast('Діють вбудовані правила.');
       },
       dir: async () => { if (await UI.call('pickExportDir')) saved(true); }, open: () => UI.call('reveal', {}),
-      backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено.'); },
+      backup: async () => { const r = await UI.call('backup'); if (r) UI.toast('Копію збережено. Адрес каналів Discord у ній немає.'); },
+      transfer: async () => {
+        let done = null;
+        await UI.modal({
+          title: 'Файл переносу', ok: 'Зберегти файл',
+          html: `<p class="small muted" style="margin-bottom:14px">Файл буде зашифровано цим паролем. Без нього файл не відкрити, а відновити пароль неможливо. Канали Discord теж перенесуться.</p>
+            <label class="f"><span class="l">Пароль <span class="req">*</span></span><input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+            <label class="f"><span class="l">Ще раз</span><input name="again" type="password" autocomplete="new-password"></label>`,
+          onOk: async (b) => {
+            const { password, again } = UI.read(b);
+            if (password.length < 6) { UI.toast('Пароль — щонайменше 6 знаків.', { bad: true }); return false; }
+            if (password !== again) { UI.toast('Паролі не збігаються.', { bad: true }); return false; }
+            done = await UI.call('backup', { sealed: true, password });
+            return done !== undefined;
+          },
+        });
+        if (done) UI.toast('Файл переносу збережено. Відкрийте його на іншому комп’ютері: Налаштування → Відновити.');
+      },
       restore: async () => {
-        if (!(await UI.confirm('Відновити з копії?', 'Усі теперішні дані в застосунку буде замінено даними з файлу.', 'Обрати файл'))) return;
-        if (!(await UI.call('restore'))) return;
+        if (!(await UI.confirm('Відновити дані?', 'Усі теперішні дані в застосунку буде замінено даними з файлу.', 'Обрати файл'))) return;
+        const r = await UI.call('restore');
+        if (!r) return;
+        if (r.locked && !(await UI.modal({
+          title: 'Пароль файлу переносу', ok: 'Відкрити',
+          html: '<label class="f"><span class="l">Пароль</span><input name="password" type="password" autocomplete="current-password"></label>',
+          onOk: async (b) => (await UI.call('restoreUnlock', UI.read(b))) !== undefined,
+        }))) { UI.call('restoreCancel'); return; }
         await UI.refresh();
         UI.toast('Дані відновлено.');
         UI.go('create');

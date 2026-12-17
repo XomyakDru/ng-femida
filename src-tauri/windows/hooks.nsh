@@ -1,4 +1,4 @@
-; Перехід з версій на Electron (1.x): вони стояли в %LOCALAPPDATA%\Programs\NG Femida під іншим записом у «Програмах».
+﻿; Перехід з версій на Electron (1.x): вони стояли в %LOCALAPPDATA%\Programs\NG Femida під іншим записом у «Програмах».
 ; Нову версію вже записано — тепер тихо прибираємо стару. Дані (%APPDATA%\NG Femida) не чіпаються: обидві версії
 ; зберігають їх там, а старий видаляльник їх не видаляє.
 !include "FileFunc.nsh"
@@ -21,6 +21,9 @@
       ExecWait '"$R3\Uninstall NG Femida.exe" /S /currentuser --updated _?=$R3' $R1
       RMDir /r "$R3"
     ${EndIf}
+    ; З --updated старий видаляльник лишає ярлики (він думає, що ставиться новіша 1.x) — прибираємо самі
+    Delete "$SMPROGRAMS\Феміда NG.lnk"
+    Delete "$DESKTOP\Феміда NG.lnk"
     DeleteRegKey HKCU "${FEMIDA_OLD_KEY}"
     DeleteRegKey HKCU "Software\${FEMIDA_OLD_GUID}"
     ; Завантажені старим оновлювачем установники більше не потрібні

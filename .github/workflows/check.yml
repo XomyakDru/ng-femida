@@ -95,6 +95,7 @@ jobs:
           $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | Where-Object { $_.Name -match "Femida|Феміда" }
           $lnk | Format-Table FullName
           if (@($lnk).Count -ne 1) { throw "Ярликів у «Пуску» не один" }
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Феміда NG.lnk") { throw "Старий ярлик на робочому столі лишився" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ng-femida-windows

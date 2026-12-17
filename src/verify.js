@@ -2,8 +2,8 @@
 // Відкритий ключ вбудовано тут, закритий є тільки в секретах GitHub. Хто підмінить файли випуску, не підробить підпису.
 const crypto = require('crypto');
 
-// minisign public key: C315D3D5B88A63CB
-const UPDATE_KEY = 'RWTLY4q41dMVw/TlGvDeXB/+hEqaOX6OEB8WGU+uNFGAAMZ7wsGWSVFb';
+// minisign public key: B448A872C46C085B (закритий — у власника й у секреті GitHub UPDATE_SIGNING_KEY)
+const UPDATE_KEY = 'RWRbCGzEcqhItIrSt7cSWxIJ5wReUXSsliZwki81ykefg27jxEE4/TC+';
 
 const b64 = (s) => Buffer.from(String(s).trim(), 'base64');
 

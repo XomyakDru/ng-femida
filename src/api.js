@@ -12,7 +12,9 @@ const { sample, sampleFields, hide, citizens } = require('./engine/sample');
 const { describe, docsAs, offer } = require('./engine/shelf');
 const { Targets, discordApp } = require('./engine/targets');
 const { buildRegistry, stateText } = require('./engine/registry');
-const { toCsv } = require('./engine/csv');
+const { normalizeOutside, fromTable, sameAs, HEAD: OUTSIDE_HEAD, EXAMPLE: OUTSIDE_EXAMPLE } = require('./engine/outside');
+const { pairs } = require('./engine/similar');
+const { toCsv, parseCsv } = require('./engine/csv');
 const { createSender } = require('./sender');
 const { createLogin } = require('./discord');
 const { createLibrary } = require('./library');
@@ -160,7 +162,18 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   });
 
   // ---------- кадровий реєстр і таблиці ----------
-  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now() });
+  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now(), outside: sideRows('outside') });
+  // Таблиця з файлу: UTF-8 (Google Таблиці, «CSV UTF-8» в Excel) або windows-1251 (звичайний «CSV» в українському Excel)
+  const decode = (buf) => {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1251').decode(buf); }
+  };
+  // Замінити посилання на людину в усьому, що її згадує: поля документів, чернеток і справ
+  const swap = (v, from, to, depth = 0) => {
+    if (v === from) return to;
+    if (depth > 6 || !v || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x) => swap(x, from, to, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x, from, to, depth + 1)]));
+  };
   const TABLES = {
     journal: () => ({
       name: 'Журнал', head: ['Номер', 'Дата', 'Вид документа', 'Назва', 'Підписав', 'Стан', 'Код перевірки', 'Строк', 'Анулювання'],
@@ -332,7 +345,64 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     setDone: ({ id, done }) => docs.setDone(id, done),
 
     // ---------- кадровий реєстр ----------
-    registry() { const { rows, audit } = staff(); return { people: rows, audit }; },
+    registry() {
+      const { rows, audit } = staff();
+      return { people: rows, audit, outside: sideRows('outside').sort((a, b) => b.date - a.date) };
+    },
+
+    // ---------- документи інших посадових осіб ----------
+    saveOutside({ id, ...input }) {
+      const row = normalizeOutside(plain(input), settings().side);
+      const old = id ? store.get('outside', String(id)) : null;
+      must(!id || (old && old.side === settings().side), 'Цього запису вже немає.');
+      const r = old ? Object.assign(old, row) : store.insert('outside', row);
+      store.save();
+      return { id: r.id };
+    },
+    removeOutside({ id }) {
+      store.remove('outside', String(id));
+      store.save();
+    },
+    /** Таблиця CSV з документами інших посадових осіб. Повторні рядки (та сама дата, подія, людина й номер) не додаються. */
+    async importOutside() {
+      const file = await host.open('Таблиця з кадровими документами', 'Таблиця CSV', 'csv,txt');
+      if (!file) return null;
+      const { rows, skipped, more } = fromTable(parseCsv(decode(await host.readBytes(file))), settings().side);
+      const had = sideRows('outside');
+      let dup = 0;
+      for (const r of rows) {
+        if (had.some((x) => sameAs(x, r))) { dup += 1; continue; }
+        had.push(store.insert('outside', r));
+      }
+      store.save();
+      return { added: rows.length - dup, dup, skipped: skipped.slice(0, 20), skippedCount: skipped.length, more };
+    },
+    /** Порожня таблиця з назвами стовпців і прикладом — у папку з документами. */
+    async outsideTemplate() {
+      const file = path.join(await exportDir(), 'Феміда NG — зразок таблиці кадрових документів.csv');
+      await host.write(file, toCsv(OUTSIDE_HEAD, OUTSIDE_EXAMPLE));
+      return { file };
+    },
+
+    // ---------- схожі люди в довіднику ----------
+    /** Пари записів довідника, схожих на одну людину: однаковий паспорт або схоже ім’я без різних паспортів. */
+    peopleTwins: () => pairs(store.list('people')).map(([a, b, why]) => ({ a: a.id, b: b.id, why })),
+    /** Лишити keep, а drop прибрати: документи, чернетки й справи посилаються на keep; порожні поля keep доповнюються з drop. */
+    mergePeople({ keep, drop }) {
+      const [k, d] = [store.get('people', String(keep)), store.get('people', String(drop))];
+      must(k && d && k.id !== d.id, 'Цих людей уже немає в довіднику.');
+      if (!k.passport && d.passport) k.passport = d.passport;
+      if (!k.position && d.position) Object.assign(k, { position: d.position, title: d.title, ministry: d.ministry });
+      for (const row of store.list('docs')) if (row.fields) row.fields = swap(row.fields, d.id, k.id);
+      for (const row of store.list('drafts')) if (row.input) row.input = swap(row.input, d.id, k.id);
+      for (const list of ['cases', 'pcases']) {
+        for (const row of store.list(list)) for (const [key, v] of Object.entries(row)) if (key !== 'id') row[key] = swap(v, d.id, k.id);
+      }
+      store.remove('people', d.id);
+      store.save();
+      return { id: k.id };
+    },
+
     registryPerson({ key }) {
       const p = staff().persons.get(String(key ?? ''));
       must(p, 'Цієї людини в кадровому реєстрі немає.');

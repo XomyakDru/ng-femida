@@ -9,7 +9,7 @@ const { cleanLayout } = require('./layout');
 const { SIDES, MINISTRIES } = require('./positions');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -66,6 +66,8 @@ function revive(raw) {
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
   out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
+  // Документи інших посадових осіб: лише записи з органом, подією, ім’ям і датою
+  out.outside = out.outside.filter((o) => Object.hasOwn(SIDES, o.side ?? '') && typeof o.kind === 'string' && typeof o.name === 'string' && o.name && Number.isFinite(o.date));
   out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
   out.library = typeof raw.library === 'string' ? raw.library : '';
   const r = isObject(raw.rules) ? raw.rules : {};

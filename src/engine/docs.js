@@ -84,6 +84,7 @@ class Docs {
     const order = Object.keys(GROUPS);
     // allow — які значення доступні посаді
     const tune = (f) => {
+      if (f.type === 'list') return { ...f, fields: f.fields.map(tune) };
       if (!f.allow) return f;
       const ok = f.allow(eff);
       const options = f.options.filter((o) => ok.includes(o.v));

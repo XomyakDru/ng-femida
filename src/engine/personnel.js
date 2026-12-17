@@ -75,6 +75,19 @@ const personnel = ({ text, act = (f, a) => actOf(a.signerPos), ...def }) => ({
 });
 const reason = (f) => (f.reason ? [`Підстава: ${f.reason}.`] : []);
 const someone = () => F.citizen('person', 'Щодо кого', { req: true, passport: false });
+
+// ───────── груповий акт: кілька людей в одному документі ─────────
+const GROUP_MAX = 30;
+/** Усі люди документа: основна особа (key) і рядки списку «more» (кожен рядок — { [key]: людина, … }). */
+const everyone = (f, key = 'person') => [f[key] ? f : null, ...(f.more ?? []).map((r) => (r[key] ? { ...f, ...r } : null))].filter(Boolean);
+const many = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'особа' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'особи' : 'осіб');
+/** «Петро Новак», «Петро Новак та Ганна Сторонь», «Петро Новак та ще 4 особи». */
+const names = (list) => {
+  const n = list.map((p) => p?.name ?? GAP);
+  return n.length <= 2 ? n.join(' та ') : `${n[0]} та ще ${n.length - 1} ${many(n.length - 1)}`;
+};
+const roll = (list, line) => list.map((r, i) => `${i + 1}) ${line(r)}`).join('; ');
+const more = (fields, hint) => F.list('more', 'Ще люди в цьому ж документі', fields, { maxRows: GROUP_MAX, hint });
 const from = (right) => F.sel('from', 'Посада особи', postOptions(POSTS), { req: true, allow: allowed(right) });
 const kindOf = (o) => F.sel('kind', 'Вид стягнення', Object.entries(REPRIMANDS).map(([k, r]) => [k, r.name]), { req: true, ...o });
 
@@ -94,7 +107,11 @@ const hireText = (f) => {
   const job = HIRE.find((x) => x.v === f.to) ?? HIRE[0];
   const unit = UNITS[job.unit];
   return [`Відповідно до статті 3.2 ${L.dvv}, за результатами перевірки документів (паспорт, медична карта, відсутність судимостей)${job.entry ? ' та кваліфікаційного іспиту' : ''},`, [
-    `Прийняти ${who(f.person)} на службу ${unit ? `до ${unit.of}` : 'до апарату Державної Виконавчої Влади'} на посаду ${job.entry ? `«${POS[job.v].title}»` : `${unit?.trainee ?? 'Стажера'} з випробувальним терміном`}.`,
+    (() => {
+      const where = `на службу ${unit ? `до ${unit.of}` : 'до апарату Державної Виконавчої Влади'} на посаду ${job.entry ? `«${POS[job.v].title}»` : `${unit?.trainee ?? 'Стажера'} з випробувальним терміном`}`;
+      const all = everyone(f);
+      return all.length > 1 ? `Прийняти ${where} таких осіб: ${roll(all, (r) => who(r.person))}.` : `Прийняти ${who(f.person)} ${where}.`;
+    })(),
     ...(job.v === 'lawyer' ? ['Призначення погоджено з Міністром юстиції (ст. 3.2.2 Закону про ДВВ); службове Адвокатське свідоцтво видається з моменту призначення (ст. 8.3 Закону про адвокатуру).'] : []),
     job.entry ? 'Особа набуває повноважень за посадою з моменту оприлюднення цього акта.'
       : unit?.head ? `До складання кваліфікаційного заліку стажер проходить стажування в ${unit.name} під керівництвом: ${POS[unit.head].title} та призначені наставники.`
@@ -114,8 +131,9 @@ const PERSONNEL = [
     fields: [
       F.citizen('person', 'Кого приймають', { req: true }),
       F.sel('to', 'На посаду', HIRE.map((x) => [x.v, x.l]), { req: true, allow: (eff) => HIRE.filter((x) => has(eff, ...TOP, ...x.by)).map((x) => x.v) }),
+      more([F.citizen('person', 'Кого ще приймають', { req: true })], 'Груповий наказ: усіх приймають на ту саму посаду'),
     ],
-    titleOf: (f) => `Про прийняття на службу ${f.person.name}`,
+    titleOf: (f) => `Про прийняття на службу ${names(everyone(f).map((r) => r.person))}`,
     text: hireText,
   }),
   personnel({
@@ -206,25 +224,34 @@ const PERSONNEL = [
   personnel({
     key: 'hr_dismiss', title: 'Звільнення зі служби', law: 'ст. 12 Трудового кодексу; ст. 24–25 Статуту ДВВ; ст. 27.2 Закону про адвокатуру', issuers: DISCIPLINE.filter((k) => !['ka_head', 'gp_dep'].includes(k)), deputies: ['mju'],
     act: (f, a) => (purge(f) && ['judge', 'judge_appeal', 'gp'].includes(f.from) ? 'УКЗ' : actOf(a.signerPos)),
-    fields: [someone(), from(canDismiss), F.text('ground', 'Підстава', { req: true, suggest: GROUNDS, hint: 'Оберіть зі списку або впишіть свою' })],
-    validate: (f, a) => {
-      must(canDismiss(a.eff, f.from), 'Звільняє посадова особа, яка призначає на цю посаду, або Прем’єр-міністр / Віцепрем’єр-міністр.');
-      const { position } = post(f.from);
-      if (purge(f)) { must(a.eff.has('pm'), 'Звільнення за неактивність (п. 4.3 Правил лідерів) здійснює лідер ДВВ — Прем’єр-міністр.'); return; }
-      must(!['judge_appeal', 'gp'].includes(position), 'Суддю Апеляційного суду й Генерального прокурора звільняють лише рішенням керівників державних організацій на засіданні (ч. 3 ст. 91 Конституції).');
-      if (!a.eff.has('pm')) return;
-      must(!['court', 'ogp'].includes(POS[position].dept), 'Суддів і прокурорів Уряд звільняє лише за неактивність (п. 4.3 Правил лідерів).');
-      must(!isLawyer(position), 'Державного адвоката звільняє наказом Міністр юстиції за поданням Голови Колегії Адвокатів (ст. 27.2 Закону про адвокатуру).');
-    },
-    titleOf: (f) => `Про звільнення ${f.person.name}`,
+    fields: [
+      someone(), from(canDismiss), F.text('ground', 'Підстава', { req: true, suggest: GROUNDS, hint: 'Оберіть зі списку або впишіть свою' }),
+      more([F.citizen('person', 'Кого ще звільняють', { req: true, passport: false }), from(canDismiss)], 'Груповий наказ: з тією самою підставою, напр. за неактивність'),
+    ],
+    validate: (f, a) => { for (const r of everyone(f)) dismissable(r, a); },
+    titleOf: (f) => `Про звільнення ${names(everyone(f).map((r) => r.person))}`,
     text: (f, a) => [
       purge(f) ? 'Відповідно до пункту 4.3 Офіційних правил лідерів проєкту NG (звільнення за неактивність) та статті 12 Трудового кодексу штату NG,'
         : byJustice(f, a) ? `Відповідно до статті 27.2 ${L.adv},` : 'Відповідно до статті 12 Трудового кодексу штату NG та статей 24–25 Статуту ДВВ,', [
-        `Звільнити ${who(f.person)} з посади ${postGen(f.from)}. Підстава: ${f.ground}.`,
+        everyone(f).length > 1
+          ? `Звільнити: ${roll(everyone(f), (r) => `${who(r.person)} з посади ${postGen(r.from)}`)}. Підстава: ${f.ground}.`
+          : `Звільнити ${who(f.person)} з посади ${postGen(f.from)}. Підстава: ${f.ground}.`,
         'Службове посвідчення вилучити та анулювати; зброю, майно й амуніцію повернути на склад (ст. 15 Закону про державні документи).',
         'Секретаріату Апарату Уряду внести зміни до реєстру державних службовців.',
       ]],
   }),
 ];
 
-module.exports = { PERSONNEL, HIRE, postName };
+/** Чи може підписант звільнити цю особу з цієї посади (для кожної людини групового наказу). */
+function dismissable(f, a) {
+  must(f.from, `Оберіть посаду: ${f.person?.name ?? 'особа'}.`);
+  must(canDismiss(a.eff, f.from), 'Звільняє посадова особа, яка призначає на цю посаду, або Прем’єр-міністр / Віцепрем’єр-міністр.');
+  const { position } = post(f.from);
+  if (purge(f)) { must(a.eff.has('pm'), 'Звільнення за неактивність (п. 4.3 Правил лідерів) здійснює лідер ДВВ — Прем’єр-міністр.'); return; }
+  must(!['judge_appeal', 'gp'].includes(position), 'Суддю Апеляційного суду й Генерального прокурора звільняють лише рішенням керівників державних організацій на засіданні (ч. 3 ст. 91 Конституції).');
+  if (!a.eff.has('pm')) return;
+  must(!['court', 'ogp'].includes(POS[position].dept), 'Суддів і прокурорів Уряд звільняє лише за неактивність (п. 4.3 Правил лідерів).');
+  must(!isLawyer(position), 'Державного адвоката звільняє наказом Міністр юстиції за поданням Голови Колегії Адвокатів (ст. 27.2 Закону про адвокатуру).');
+}
+
+module.exports = { PERSONNEL, HIRE, POSTS, postName, everyone, names, roll, more, GROUP_MAX };

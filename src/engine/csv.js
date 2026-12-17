@@ -13,4 +13,28 @@ const cell = (v) => {
 };
 const toCsv = (head, rows) => `﻿${[head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`;
 
-module.exports = { toCsv, cell, KEEP };
+/** Таблиця з файлу: роздільник «;», «,» або табуляція (за першим рядком), лапки, переноси в лапках, BOM. */
+function parseCsv(text) {
+  const src = String(text ?? '').replace(/^\uFEFF/, '');
+  const first = src.split(/\r?\n/, 1)[0] ?? '';
+  const sep = ['\t', ';', ','].map((c) => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = [];
+  let row = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { cur += '"'; i += 1; } else if (c === '"') quoted = false; else cur += c;
+    } else if (c === '"' && cur === '') quoted = true;
+    else if (c === sep) { row.push(cur); cur = ''; } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i += 1;
+      row.push(cur); rows.push(row); row = []; cur = '';
+    } else cur += c;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  // Невидимий знак і апостроф, які ставить вивантаження, прибираються
+  return rows.map((r) => r.map((x) => x.replace(new RegExp(KEEP, 'g'), '').replace(/^'(?=[=+\-@])/, '').trim())).filter((r) => r.some(Boolean));
+}
+
+module.exports = { toCsv, parseCsv, cell, KEEP };

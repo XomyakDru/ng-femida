@@ -67,8 +67,27 @@
     root.innerHTML = `${head('Новий документ', 'Оберіть вид: бланк з’явиться одразу й оновлюватиметься, поки ви заповнюєте форму.')}
       ${todayBlock(s.today)}
       ${s.drafts.length ? `<div class="group"><h2>Чернетки</h2></div><div class="list">${s.drafts.map((d) => `<div class="entry"><div class="t"><b>${esc(d.title)}</b><small>${esc(draftHint(d))}змінено ${esc(dt(d.updatedAt))}</small></div><button class="btn sm" data-draft="${esc(d.id)}">Продовжити</button><button class="btn sm ghost" data-drop="${esc(d.id)}" title="Видалити чернетку" aria-label="Видалити чернетку">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
-      ${groups.map((g) => `<div class="group"><h2>${esc(g)}</h2></div><div class="tiles">${s.catalogue.filter((t) => t.groupName === g).map((t) => `<button class="card tile" data-type="${esc(t.key)}"><span class="chip">${esc(t.index)}</span><b>${esc(t.title)}</b><small>${esc(t.law)}</small></button>`).join('')}</div>`).join('')}`;
-    for (const b of $$('[data-type]', root)) b.onclick = () => UI.go('edit', { type: b.dataset.type });
+      <div class="tools"><input type="search" data-find placeholder="Знайти вид документа: догана, вирок, указ, НАК…" aria-label="Знайти вид документа"></div>
+      <div data-tiles></div>`;
+    // Часті: види, які ви підписували щонайменше двічі, найуживаніші спершу
+    const used = new Map();
+    for (const d of s.docs) used.set(d.type, (used.get(d.type) ?? 0) + 1);
+    const often = s.catalogue.filter((t) => (used.get(t.key) ?? 0) >= 2).sort((a, b) => used.get(b.key) - used.get(a.key)).slice(0, 6);
+    const tile = (t) => `<button class="card tile" data-type="${esc(t.key)}"><span class="chip">${esc(t.index)}</span><b>${esc(t.title)}</b><small>${esc(t.law)}</small></button>`;
+    const block = (name, list) => (list.length ? `<div class="group"><h2>${esc(name)}</h2></div><div class="tiles">${list.map(tile).join('')}</div>` : '');
+    const box = $('[data-tiles]', root);
+    const find = $('[data-find]', root);
+    const draw = () => {
+      const q = find.value.trim();
+      box.innerHTML = q
+        ? block('Знайдено', s.catalogue.filter((t) => q.toLowerCase().split(/\s+/).every((w) => hasText(w, t.title, t.index, t.law, t.groupName)))) || empty('Нічого не знайдено', 'Спробуйте інше слово або очистьте пошук.')
+        : block('Часто', often) + groups.map((g) => block(g, s.catalogue.filter((t) => t.groupName === g))).join('');
+      for (const b of $$('[data-type]', box)) b.onclick = () => UI.go('edit', { type: b.dataset.type });
+    };
+    find.oninput = draw;
+    // Enter відкриває перший знайдений
+    find.onkeydown = (e) => { if (e.key === 'Enter' && find.value.trim()) $('[data-type]', box)?.click(); };
+    draw();
     for (const b of $$('[data-draft]', root)) b.onclick = () => { const d = s.drafts.find((x) => x.id === b.dataset.draft); UI.go('edit', { type: d.type, input: d.input, options: d.options, draftId: d.id }); };
     for (const b of $$('[data-drop]', root)) b.onclick = () => drop('drafts', b.dataset.drop, 'Видалити чернетку?', 'Набране в ній зникне.');
     wireToday(root, s.today);
@@ -281,7 +300,40 @@
     };
     q.oninput = draw;
     draw();
+    twins(root, people);
   };
+
+  // Схожі записи в довіднику: однаковий паспорт або схоже ім’я. Об’єднання переносить посилання з документів і справ
+  async function twins(root, people) {
+    const list = await UI.call('peopleTwins');
+    if (!list?.length) return;
+    const byId = new Map(people.map((p) => [p.id, p]));
+    const line = (p) => `${esc(p.name)}${p.passport ? ` (# ${esc(p.passport)})` : ''}`;
+    const rows = list.map((x) => [byId.get(x.a), byId.get(x.b), x.why]).filter(([a, b]) => a && b);
+    if (!rows.length) return;
+    const el = document.createElement('div');
+    el.innerHTML = `<div class="group"><h2>Можливо, одна людина</h2></div><p class="small muted" style="margin:-4px 0 12px">Схожі імена або однаковий паспорт. Якщо це та сама людина, об’єднайте записи: документи й справи перейдуть на той, що лишається.</p>
+      <div class="list">${rows.map(([a, b, why], i) => `<div class="entry"><span class="t"><b>${line(a)} і ${line(b)}</b><small>${why === 'passport' ? 'однаковий паспорт' : 'схожі імена'}</small></span><button class="btn sm" data-merge="${i}">Об’єднати</button></div>`).join('')}</div>`;
+    root.append(el);
+    for (const b of $$('[data-merge]', el)) {
+      b.onclick = async () => {
+        const [a, c] = rows[Number(b.dataset.merge)];
+        let keep = a.id;
+        const ok = await UI.modal({
+          title: 'Об’єднати записи', ok: 'Об’єднати',
+          html: `<p>Який запис лишити? Другий зникне з довідника, а документи, чернетки й справи посилатимуться на перший. Порожній паспорт чи посада доповняться з другого.</p>
+            ${[a, c].map((p, i) => `<label class="check"><input type="radio" name="keep" value="${esc(p.id)}"${i === 0 ? ' checked' : ''}><span>${line(p)} — ${esc(UI.posTitle(p))}</span></label>`).join('')}`,
+          onOk: (body) => { keep = $('input[name=keep]:checked', body)?.value ?? a.id; },
+        });
+        if (!ok) return;
+        const drop = keep === a.id ? c.id : a.id;
+        if ((await UI.call('mergePeople', { keep, drop })) === undefined) return;
+        await UI.refresh();
+        UI.redraw();
+        UI.toast('Записи об’єднано.');
+      };
+    }
+  }
 
   // ───────── підпис і печатки ─────────
   Pages.sign = (root) => {

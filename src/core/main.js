@@ -30,6 +30,7 @@ const b64 = (data) => Buffer.from(typeof data === 'string' ? Buffer.from(data, '
 const host = {
   write: (path, data, atomic = false) => call('fs_write', { args: { path, data: b64(data), base64: true, atomic } }),
   read: (path) => call('fs_read', { path, base64: false }),
+  readBytes: async (path) => Buffer.from(await call('fs_read', { path, base64: true }), 'base64'),
   exists: (path) => call('fs_exists', { path }),
   mkdir: (path) => call('fs_mkdir', { path }),
   rename: (from, to) => call('fs_rename', { from, to }),

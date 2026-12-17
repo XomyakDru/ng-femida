@@ -16,7 +16,7 @@
     document.body.dataset.side = '';
     root.innerHTML = `<div class="hello"><div><h1>${ready ? 'Від якого органу працюєте?' : 'Феміда NG'}</h1><p>${ready ? 'У кожного органу свій профіль, журнал і нумерація.' : 'Усі документи державної влади штату NG. Без входу й паролів: усе зберігається на цьому комп’ютері.'}</p>
       <div class="sides">${Object.entries(meta.sides).map(([k, s]) => `<button class="card pickside" data-s="${k}"><img src="${UI.arms(k)}" alt=""><b>${esc(s.name)}</b><small>${esc(settings.profiles[k].name ? `${settings.profiles[k].name}, ${UI.posTitle(settings.profiles[k])}` : s.about)}</small></button>`).join('')}</div>
-      ${ready ? `<button class="btn ghost" data-back style="margin-top:22px">${UI.icon('back')}Назад</button>` : ''}</div></div>`;
+      ${ready ? `<button class="btn ghost" data-back style="margin-top:22px">${UI.icon('back')}Назад</button>` : ''}<div class="by">By Richi</div></div></div>`;
     for (const b of $$('[data-s]', root)) {
       b.onclick = async () => {
         const side = b.dataset.s;
@@ -356,7 +356,7 @@
       <form class="card" data-num style="margin-top:16px"><h2>Нумерація</h2><p class="small muted" style="margin:6px 0 14px">Як виглядає номер і з якого продовжити. Скільки цифр у «Наступному», стільки й буде: 001, 0001 або 1.</p>
         <div class="nums"><span>Документ</span><span>Перед номером</span><span>Наступний</span><span>Після номера</span><span>Вийде</span>${UI.state.numbering.map((r) => `<div data-label="${esc(r.label)}"><span><b>${esc(r.label)}</b><small>${esc(r.name)}</small></span><input name="pre" maxlength="20" value="${esc(r.pre)}" aria-label="Перед номером"><input name="next" maxlength="9" inputmode="numeric" value="${esc(r.next)}" aria-label="Наступний номер"><input name="post" maxlength="15" value="${esc(r.post)}" aria-label="Після номера"><span class="code"></span></div>`).join('')}</div>${numWarn(UI.state.numberingIssues)}<button class="btn pri">Зберегти нумерацію</button></form>
       <div class="row" style="margin-top:22px" data-rules><span class="small muted grow" title="${esc(rules.notes || 'Назви посад, видів документів і посилання на закони, які оновлює власник застосунку без нового випуску')}">Правила: ${rules.id ? `пакет ${esc(rules.id)} від ${esc(dt(rules.at))}` : 'вбудовані'}</span>${rules.id ? '<button class="btn sm ghost" data-a="builtin" title="Назви й посилання стануть такими, як у цій версії застосунку, доки не вийде новіший пакет">Повернути вбудовані</button>' : ''}</div>
-      <div class="row" style="margin-top:8px"><span class="small muted grow">Феміда NG ${esc(version)} · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Опишіть, що сталося, — повідомлення отримає розробник. Документи, імена й шляхи до файлів не надсилаються.">Повідомити про проблему</button></div>`;
+      <div class="row" style="margin-top:8px"><span class="small muted grow">Феміда NG ${esc(version)} · By Richi · інтернет потрібен лише для публікації та оновлень</span><button class="btn sm ghost" data-a="report" title="Опишіть, що сталося, — повідомлення отримає розробник. Документи, імена й шляхи до файлів не надсилаються.">Повідомити про проблему</button></div>`;
     const saved = async (r) => { if (r === undefined) return; await UI.refresh(); UI.redraw(); UI.toast('Збережено.'); };
     const nums = $$('[data-label]', root);
     for (const row of nums) {

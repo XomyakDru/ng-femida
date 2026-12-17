@@ -23,7 +23,7 @@
     document.body.dataset.side = settings.side;
     root.innerHTML = `<div class="shell"><nav class="side"><button class="who" data-go="settings"><img src="${UI.arms(settings.side)}" alt=""><span><b>${esc(me.name)}</b><small>${esc(UI.posTitle(me))}</small></span></button>
       ${nav.map(([k, name, icon]) => `<button class="nav${(PARENT[page] ?? page) === k ? ' on' : ''}" data-go="${k}">${UI.icon(icon)}${name}${count[k] ? `<i>${count[k]}</i>` : ''}</button>`).join('')}
-      <div class="update" data-update></div><button class="nav" data-swap>${UI.icon('swap')}Змінити орган</button></nav>
+      <div class="update" data-update></div><button class="nav" data-swap>${UI.icon('swap')}Змінити орган</button><div class="by">By Richi</div></nav>
       <main class="main${PARENT[page] ? ' full' : ''}"></main></div>`;
     for (const b of $$('[data-go]', root)) b.onclick = () => UI.go(b.dataset.go);
     $('[data-swap]', root).onclick = async () => { await UI.leaveEditor(); await UI.refresh(); UI.welcome(root); };

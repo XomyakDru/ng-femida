@@ -434,12 +434,13 @@
         await UI.modal({
           title: 'Файл переносу', ok: 'Зберегти файл',
           html: `<p class="small muted" style="margin-bottom:14px">Файл буде зашифровано цим паролем. Без нього файл не відкрити, а відновити пароль неможливо. Канали Discord теж перенесуться.</p>
-            <label class="f"><span class="l">Пароль <span class="req">*</span></span><input name="password" type="password" minlength="6" autocomplete="new-password"></label>
+            <label class="f"><span class="l">Пароль <span class="req">*</span></span><input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
             <label class="f"><span class="l">Ще раз</span><input name="again" type="password" autocomplete="new-password"></label>`,
           onOk: async (b) => {
             const { password, again } = UI.read(b);
+            if (password.length < 6) { UI.toast('Пароль — щонайменше 6 знаків.', { bad: true }); return false; }
             if (password !== again) { UI.toast('Паролі не збігаються.', { bad: true }); return false; }
-            done = await UI.call('backup', { password });
+            done = await UI.call('backup', { sealed: true, password });
             return done !== undefined;
           },
         });
@@ -453,7 +454,7 @@
           title: 'Пароль файлу переносу', ok: 'Відкрити',
           html: '<label class="f"><span class="l">Пароль</span><input name="password" type="password" autocomplete="current-password"></label>',
           onOk: async (b) => (await UI.call('restoreUnlock', UI.read(b))) !== undefined,
-        }))) return;
+        }))) { UI.call('restoreCancel'); return; }
         await UI.refresh();
         UI.toast('Дані відновлено.');
         UI.go('create');

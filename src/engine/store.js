@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
-const { SIDES } = require('./positions');
+const { SIDES, MINISTRIES } = require('./positions');
 
 const PHRASE = 'на Державному порталі штату NG';
 const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs'];
@@ -19,11 +19,27 @@ const EXT = { png: 'png', jpeg: 'jpg', webp: 'webp' };
 
 // Інші персонажі в органі: профіль без «активного» місця, перемикаються в налаштуваннях
 const CAST_MAX = 10;
-const cast = (saved) => Object.fromEntries(Object.entries(SIDES).map(([k, s]) => [k, (Array.isArray(saved?.[k]) ? saved[k] : [])
-  .filter((p) => isObject(p) && typeof p.id === 'string' && ID.test(p.id) && typeof p.name === 'string' && p.name && s.positions.includes(p.position))
-  .slice(0, CAST_MAX)
-  .map((p) => ({ id: p.id, name: p.name, passport: typeof p.passport === 'string' ? p.passport : '', position: p.position, ministry: p.ministry ?? null, signature: p.signature ?? null, seal: p.seal ?? null }))]));
-const profiles = (saved) => Object.fromEntries(Object.entries(SIDES).map(([k, s]) => [k, { name: '', passport: '', position: s.positions[0], ministry: null, signature: null, seal: null, ...saved?.[k] }]));
+const imageKey = (v) => (typeof v === 'string' && v && v.length <= 200 ? v : null);
+// Лише відомі поля: зайве з файлу (наприклад, id) не потрапляє в профіль
+const personOf = (side, p) => {
+  const position = SIDES[side].positions.includes(p?.position) ? p.position : SIDES[side].positions[0];
+  return {
+    name: typeof p?.name === 'string' ? p.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '',
+    passport: typeof p?.passport === 'string' ? p.passport.slice(0, 20) : '',
+    position, ministry: position === 'dep_min' && typeof p?.ministry === 'string' && Object.hasOwn(MINISTRIES, p.ministry) ? p.ministry : null,
+    signature: imageKey(p?.signature), seal: imageKey(p?.seal),
+  };
+};
+const cast = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => {
+  const seen = new Set();
+  const list = (Array.isArray(saved?.[k]) ? saved[k] : [])
+    .filter((p) => isObject(p) && typeof p.id === 'string' && ID.test(p.id) && !seen.has(p.id) && seen.add(p.id) && SIDES[k].positions.includes(p.position))
+    .map((p) => ({ id: p.id, ...personOf(k, p) }))
+    .filter((p) => p.name)
+    .slice(0, CAST_MAX);
+  return [k, list];
+}));
+const profiles = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => [k, personOf(k, isObject(saved?.[k]) ? saved[k] : {})]));
 const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),

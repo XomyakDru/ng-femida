@@ -69,3 +69,14 @@ test('персонажі: імена всіх персонажів прихов�
   const { error } = actions.problemInfo();
   assert.doesNotMatch(error, /Ольга|Іван/);
 });
+
+test('персонажі: зайве поле id у профілі з файлу відкидається', () => {
+  const { revive } = require('../src/engine/store');
+  const store = new Store();
+  const raw = JSON.parse(JSON.stringify(store.data));
+  raw.settings.profiles.gov = { ...raw.settings.profiles.gov, id: 'чуже', name: 'Хтось', extra: 1 };
+  const out = revive(raw);
+  assert.equal(out.settings.profiles.gov.id, undefined);
+  assert.equal(out.settings.profiles.gov.extra, undefined);
+  assert.equal(out.settings.profiles.gov.name, 'Хтось');
+});

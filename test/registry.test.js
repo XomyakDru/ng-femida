@@ -195,3 +195,14 @@ test('звіт про проблему: надсилається та помил
   await actions.reportProblem({ text: 'Третє повідомлення' });
   assert.equal(sent[2].body.error, '');
 });
+
+test('«я» в підписаному документі — той персонаж, що підписував, навіть після зміни персонажа', () => {
+  const { store, sign, registry } = setup('pm');
+  sign('ukz_appoint', { action: 'appoint', person: 'me:gov', position: 'udo_head', basis: 'за відбором' });
+  const names = () => [...registry().persons.values()].map((p) => p.name);
+  assert.ok(names().includes('Ольга Чернетка'));
+  // Інший персонаж став поточним — нагорода лишається за Ольгою
+  Object.assign(store.data.settings.profiles.gov, { name: 'Іван Наступник', passport: '999' });
+  assert.ok(names().includes('Ольга Чернетка'));
+  assert.ok(!names().includes('Іван Наступник'));
+});

@@ -5,12 +5,17 @@ const { must, UserError } = require('./util');
 const KIND = 'femida-transfer';
 const ITER = 600000;
 const MIN = 6;
-const subtle = () => globalThis.crypto.subtle;
+const subtle = () => {
+  must(globalThis.crypto?.subtle, 'Шифрування недоступне на цьому комп’ютері.');
+  return globalThis.crypto.subtle;
+};
+// Кирилиця, набрана по-різному, дає той самий ключ
+const norm = (password) => String(password).normalize('NFC');
 const b64 = (u8) => Buffer.from(u8).toString('base64');
 const u8 = (s) => new Uint8Array(Buffer.from(String(s), 'base64'));
 
 async function keyOf(password, salt, iter) {
-  const base = await subtle().importKey('raw', new TextEncoder().encode(String(password)), 'PBKDF2', false, ['deriveKey']);
+  const base = await subtle().importKey('raw', new TextEncoder().encode(norm(password)), 'PBKDF2', false, ['deriveKey']);
   return subtle().deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
@@ -30,7 +35,7 @@ const isSealed = (raw) => Boolean(raw) && typeof raw === 'object' && raw.kind ==
 /** Текст файлу (уже розібраний JSON) + пароль → дані. */
 async function unseal(raw, password) {
   must(isSealed(raw) && raw.v === 1, 'Це не файл переносу «Феміди NG».');
-  const iter = Number.isInteger(raw.iter) && raw.iter >= 100000 && raw.iter <= 10000000 ? raw.iter : null;
+  const iter = Number.isInteger(raw.iter) && raw.iter >= 100000 && raw.iter <= 2000000 ? raw.iter : null;
   must(iter, 'Файл переносу пошкоджено.');
   const key = await keyOf(password, u8(raw.salt), iter);
   let plain;
@@ -39,7 +44,11 @@ async function unseal(raw, password) {
   } catch {
     throw new UserError('Неправильний пароль або файл пошкоджено.');
   }
-  return JSON.parse(new TextDecoder().decode(plain));
+  try {
+    return JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    throw new UserError('Файл переносу пошкоджено.');
+  }
 }
 
 module.exports = { seal, unseal, isSealed, MIN };

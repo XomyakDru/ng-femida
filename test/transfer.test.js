@@ -29,7 +29,7 @@ test('файл переносу: шифрується паролем, перен
   a.store.insert('targets', { side: 'gov', kind: 'webhook', name: 'Канал уряду', url: '', text: '', thread: '', types: [], on: true, secret: boxOf('A').lock(hook), author: '', avatar: '' });
   const file = path.join(dir, 'перенос.femida');
   a.sys.saves = [file];
-  const r = await a.actions.backup({ password: 'корова123' });
+  const r = await a.actions.backup({ sealed: true, password: 'корова123' });
   assert.ok(r && r.sealed, 'файл переносу збережено');
   const text = fs.readFileSync(r.file, 'utf8');
   assert.doesNotMatch(text, /Петро|Ольга|discord/, 'у файлі нічого не видно без пароля');
@@ -54,4 +54,12 @@ test('файл переносу: короткий пароль не прийма
   assert.deepEqual(await unseal(sealed, 'достатньо'), { v: 1, x: 'дані' });
   sealed.data = Buffer.from('зіпсовано').toString('base64');
   await assert.rejects(unseal(sealed, 'достатньо'), /пошкоджено/);
+});
+
+test('файл переносу без пароля не стає тихо звичайною копією', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-transfer-'));
+  const a = pc('A', dir);
+  a.sys.saves = [path.join(dir, 'x.femida')];
+  await assert.rejects(a.actions.backup({ sealed: true, password: '' }), /щонайменше/);
+  assert.equal(fs.existsSync(path.join(dir, 'x.femida')), false);
 });

@@ -232,9 +232,9 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     addCharacter({ side, ...fields }) {
       const fresh = person(side, fields);
       const list = settings().cast[side];
-      must(list.length < CAST_MAX, `Персонажів в одному органі може бути до ${CAST_MAX + 1}.`);
       const cur = settings().profiles[side];
-      if (cur.name) list.push({ id: uid(), ...cur });
+      must(list.length + (cur.name ? 1 : 0) <= CAST_MAX, `Персонажів в одному органі може бути до ${CAST_MAX + 1}.`);
+      if (cur.name) list.push({ ...cur, id: uid() });
       settings().profiles[side] = { ...cur, ...fresh, signature: null, seal: null };
       settings().side = side;
       store.save();
@@ -246,8 +246,9 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       must(i >= 0, 'Такого персонажа вже немає.');
       const { id: _, ...next } = list[i];
       const cur = settings().profiles[side];
-      list.splice(i, 1, ...(cur.name ? [{ id, ...cur }] : []));
+      list.splice(i, 1, ...(cur.name ? [{ ...cur, id }] : []));
       settings().profiles[side] = { ...cur, ...next };
+      delete settings().profiles[side].id;
       settings().side = side;
       store.save();
     },
@@ -512,8 +513,8 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     // ---------- резервна копія і перенос ----------
     /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли.
      * З паролем — файл переносу: зашифрований і разом з адресами каналів Discord (без пароля їх у файлі немає). */
-    async backup({ password = '' } = {}) {
-      const sealed = Boolean(password);
+    async backup({ sealed = false, password = '' } = {}) {
+      // Файл переносу без пароля не стає тихо звичайною копією
       if (sealed) must(String(password).length >= TRANSFER_MIN, `Пароль — щонайменше ${TRANSFER_MIN} знаків.`);
       const day = new Date().toISOString().slice(0, 10);
       const file = sealed
@@ -527,6 +528,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     },
     /** Звичайна копія відновлюється одразу; файл переносу спершу просить пароль (restoreUnlock). */
     async restore() {
+      pending = null;
       const file = await host.open('Відновити з копії або файлу переносу', 'Копія або файл переносу «Феміди NG»', 'json,femida');
       if (!file) return false;
       let raw = null;
@@ -538,13 +540,14 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       pending = null;
       return adopt(raw);
     },
+    restoreCancel() { pending = null; },
     async restoreUnlock({ password }) {
       must(pending, 'Спершу оберіть файл переносу.');
       const raw = await unseal(pending, password);
       pending = null;
       // Адреси каналів шифруються ключем цього комп’ютера
       if (raw && Array.isArray(raw.targets)) {
-        raw.targets = raw.targets.map(({ hook, ...t }) => ({ ...t, secret: typeof hook === 'string' && hook ? box.lock(hook) : null }));
+        raw.targets = raw.targets.filter((t) => t && typeof t === 'object').map(({ hook, ...t }) => ({ ...t, secret: typeof hook === 'string' && hook ? box.lock(hook) : null }));
       }
       return adopt(raw);
     },

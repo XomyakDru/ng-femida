@@ -427,7 +427,8 @@ class Docs {
     const t = now();
     const doc = this.store.insert('docs', {
       side: this.side, type: def.key, group: def.groupOf?.(fields) ?? def.group, regNo: this.takeNo(this.label(def, fields), options.regNo), ...built,
-      signerId: me.id, label: this.label(def, fields), status: 'published', publishedAt: t, public: isPublic(def, fields), fields, manual: options.override?.on === true,
+      // Хто був «я» в момент підписання: після зміни персонажа кадри показують саме його
+      signerId: me.id, meAs: { name: me.name, passport: me.passport ?? '' }, label: this.label(def, fields), status: 'published', publishedAt: t, public: isPublic(def, fields), fields, manual: options.override?.on === true,
       // Підпис, печатка й штампи — такі, якими вони були в момент підписання
       signature: me.signature, sealAsset: this.sealId(options), stampRows: this.stampRows(options), layout: cleanLayout(options.layout, noLinks), phrase: this.settings.phrase,
     });

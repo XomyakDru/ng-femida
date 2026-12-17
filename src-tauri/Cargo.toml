@@ -1,6 +1,6 @@
 [package]
 name = "ng-femida"
-version = "2.0.1"
+version = "2.1.0"
 description = "Феміда NG"
 edition = "2021"
 rust-version = "1.85"
@@ -28,6 +28,7 @@ reqwest = { version = "0.12", default-features = false, features = ["default-tls
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 url = "2"
+miniz_oxide = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_System_Memory", "Win32_UI_Shell", "Win32_System_Com", "Win32_Security_Cryptography"] }
@@ -35,6 +36,15 @@ webview2-com = "0.39"
 winreg = "0.56"
 tauri-winrt-notification = "0.8"
 drag = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+drag = "2"
+security-framework = "3"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSError", "NSValue", "NSGeometry", "NSData", "NSString"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 
 [profile.release]
 codegen-units = 1

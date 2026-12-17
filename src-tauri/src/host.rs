@@ -346,7 +346,16 @@ pub fn has_protocol(window: WebviewWindow, name: String) -> Res<bool> {
         let key = format!("Software\\Classes\\{name}\\shell\\open\\command");
         Ok(RegKey::predef(HKEY_CURRENT_USER).open_subkey(&key).is_ok() || RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(&key).is_ok())
     }
-    #[cfg(not(windows))]
+    // macOS: застосунок Discord лежить у «Програмах»
+    #[cfg(target_os = "macos")]
+    {
+        if name != "discord" {
+            return Ok(false);
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        Ok(Path::new("/Applications/Discord.app").exists() || home.join("Applications/Discord.app").exists())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = name;
         Ok(false)

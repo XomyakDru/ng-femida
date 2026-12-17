@@ -92,8 +92,8 @@
     : `<div class="two">${Object.values(KIND).map((x) => `<section class="card"><h2>${esc(x.name)}</h2><p>${esc(x.hint)}.</p></section>`).join('')}</div>`}
       ${jobs.length ? `<div class="group"><h2>Заплановано</h2></div><div class="list">${jobs.map((j) => `<div class="entry" data-job="${esc(j.id)}"><span class="no">${esc(j.regNo)}</span><span class="t"><b>${esc(j.target)}</b><small>${esc(Paper.dt(j.at))}${j.error ? ` · ${esc(j.error)}` : ''}</small></span>${STATE[j.state](j)}
         <button class="btn sm" data-now>${j.auto ? 'Надіслати зараз' : 'Відкрити документ'}</button><button class="btn sm ghost" data-move>Змінити час</button><button class="btn sm ghost" data-rm title="Прибрати" aria-label="Прибрати">${UI.icon('bin')}</button></div>`).join('')}</div>
-        <label class="check" style="margin-top:12px"><input type="checkbox" data-auto${settings.autostart ? ' checked' : ''}><span>Запускати застосунок разом із Windows, поки є заплановане</span></label>` : ''}
-      <p class="small muted" style="margin-top:18px">Паролів застосунок не питає і не зберігає. Доступ до каналів зашифровано ключем вашого облікового запису Windows, у резервну копію він не потрапляє.</p>`;
+        <label class="check" style="margin-top:12px"><input type="checkbox" data-auto${settings.autostart ? ' checked' : ''}><span>Запускати застосунок разом із ${UI.state.os ?? 'Windows'}, поки є заплановане</span></label>` : ''}
+      <p class="small muted" style="margin-top:18px">Паролів застосунок не питає і не зберігає. Доступ до каналів зашифровано ключем вашого облікового запису ${UI.state.os ?? 'Windows'}. У звичайну копію він не потрапляє, у файл переносу — лише під вашим паролем.</p>`;
     for (const box of $$('[data-job]', root)) {
       const j = jobs.find((x) => x.id === box.dataset.job);
       const run = (name, arg) => async () => { if ((await UI.call(name, { id: j.id, ...arg })) !== undefined) await again(); };
@@ -196,7 +196,7 @@
           remind.onclick = () => UI.busy(remind, async () => {
             if (!at.value) { UI.toast('Вкажіть угорі, коли нагадати.', { bad: true }); at.focus(); return; }
             const r = await later(box, at.value);
-            if (r.ok) UI.toast('Нагадаю сповіщенням Windows.'); else UI.toast(r.error, { bad: true });
+            if (r.ok) UI.toast(`Нагадаю сповіщенням ${UI.state.os ?? 'Windows'}.`); else UI.toast(r.error, { bad: true });
           });
           $('[data-done]', box).onclick = async () => {
             if ((await UI.call('markSent', { id: d.id, target: id })) === undefined) return;

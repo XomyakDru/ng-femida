@@ -208,7 +208,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: meta(), rules: rules.info(), version: info.version, update: update(), ready: docs.ready(), dataDir: info.userData,
+        meta: meta(), rules: rules.info(), version: info.version, os: /^macos/i.test(info.os ?? '') ? 'macOS' : 'Windows', update: update(), ready: docs.ready(), dataDir: info.userData,
         settings: { ...s, exportDir: s.exportDir || defaultDir(), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
         drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),

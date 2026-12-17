@@ -8,7 +8,8 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  # Установник для Windows і його підпис (.sig): ключ — секрет UPDATE_SIGNING_KEY (minisign / Tauri). Без нього випуск не публікується
+  windows:
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -16,19 +17,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Що нового
+      - name: Версія
         run: |
           version="${GITHUB_REF_NAME#v}"
           # Мітка має збігатися з версією в package.json, інакше установник матиме іншу назву й номер
           own="$(node -p "require('./package.json').version")"
           if [ "$version" != "$own" ]; then
             echo "::error::Мітка $GITHUB_REF_NAME не збігається з версією $own у package.json"
-            exit 1
-          fi
-          # Розділ «## версія» з CHANGELOG.md без порожніх рядків на краях
-          printf '%s\n' "$(awk -v head="## $version" '{ sub(/\r$/, "") } /^## / { on = ($0 == head); next } on' CHANGELOG.md | sed '/./,$!d')" > "$RUNNER_TEMP/changes.md"
-          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md"; then
-            echo "::error::У CHANGELOG.md немає розділу «## $version»"
             exit 1
           fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -38,7 +33,6 @@ jobs:
       - run: npm test
       - name: Rust
         run: rustup default stable
-      # Установник і його підпис (.sig): ключ — секрет UPDATE_SIGNING_KEY (minisign / Tauri). Без нього випуск не публікується
       - name: Збірка
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -59,22 +53,109 @@ jobs:
           if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw "Застосунок не завершився за 2 хвилини" }
           if (Test-Path "$out/error.txt") { Get-Content "$out/error.txt"; throw "Самоперевірка не пройшла" }
           if (-not (Test-Path "$out/ok.txt")) { throw "Немає результату самоперевірки" }
-      # Файли випуску: установник, підпис, latest.json (оновлювач Tauri, 2.x) і latest.yml (оновлювач версій 1.x на Electron)
-      - name: Файли випуску
+      - name: Файли
         run: |
           version="${GITHUB_REF_NAME#v}"
           src="$(ls src-tauri/target/release/bundle/nsis/*_x64-setup.exe | head -1)"
           mkdir -p dist
-          file="dist/NG-Femida-Setup-$version.exe"
-          cp "$src" "$file"
-          cp "$src.sig" "$file.sig"
-          node scripts/release-files.mjs "$version" "$file" "$RUNNER_TEMP/changes.md"
-      - name: Опублікувати установник
+          cp "$src" "dist/NG-Femida-Setup-$version.exe"
+          cp "$src.sig" "dist/NG-Femida-Setup-$version.exe.sig"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: dist/
+          retention-days: 3
+
+  # macOS (Apple Silicon та Intel в одному застосунку): образ .dmg для першого встановлення й архів .app.tar.gz для оновлень
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Rust
+        run: |
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Збірка
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Немає секрету UPDATE_SIGNING_KEY"
+            exit 1
+          fi
+          npx tauri build --bundles app,dmg --target universal-apple-darwin
+      - name: Самоперевірка
+        run: |
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/NG Femida.app"
+          out="$RUNNER_TEMP/selftest"
+          mkdir -p "$out"
+          "$app/Contents/MacOS/NG Femida" "--selftest=$out" &
+          pid=$!
+          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then kill -9 $pid; echo "::error::Застосунок не завершився за 2 хвилини"; exit 1; fi
+          if [ -f "$out/error.txt" ]; then cat "$out/error.txt"; exit 1; fi
+          [ -f "$out/ok.txt" ] || { echo "::error::Немає результату самоперевірки"; exit 1; }
+      - name: Файли
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bundle="src-tauri/target/universal-apple-darwin/release/bundle"
+          mkdir -p dist
+          cp "$(ls "$bundle"/dmg/*.dmg | head -1)" "dist/NG-Femida-$version-mac.dmg"
+          cp "$bundle/macos/NG Femida.app.tar.gz" "dist/NG-Femida-$version-mac.app.tar.gz"
+          cp "$bundle/macos/NG Femida.app.tar.gz.sig" "dist/NG-Femida-$version-mac.app.tar.gz.sig"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: dist/
+          retention-days: 3
+
+  # Публікація: Windows обов’язково; macOS — якщо зібралася (інакше випуск лише для Windows, з попередженням)
+  publish:
+    needs: [windows, macos]
+    if: ${{ always() && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Що нового
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # Розділ «## версія» з CHANGELOG.md без порожніх рядків на краях
+          printf '%s\n' "$(awk -v head="## $version" '{ sub(/\r$/, "") } /^## / { on = ($0 == head); next } on' CHANGELOG.md | sed '/./,$!d')" > "$RUNNER_TEMP/changes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md"; then
+            echo "::error::У CHANGELOG.md немає розділу «## $version»"
+            exit 1
+          fi
+      # latest.json (оновлювач Tauri, 2.x: Windows і macOS) і latest.yml (оновлювач версій 1.x на Electron)
+      - name: Файли випуску
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mac="dist/NG-Femida-$version-mac.app.tar.gz"
+          if [ ! -f "$mac" ]; then echo "::warning::Збірка для macOS не вдалася — випуск лише для Windows"; mac=""; fi
+          node scripts/release-files.mjs "$version" "dist/NG-Femida-Setup-$version.exe" "$RUNNER_TEMP/changes.md" $mac
+      - name: Опублікувати
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           file="dist/NG-Femida-Setup-$version.exe"
           sum="$(sha256sum "$file" | cut -d' ' -f1)"
-          { CHANGES="$RUNNER_TEMP/changes.md" awk '$0 == "{{CHANGES}}" { while ((getline l < ENVIRON["CHANGES"]) > 0) print l; next } 1' .github/release.md; printf '\nSHA-256: `%s`\n' "$sum"; } > dist/notes.md
-          gh release create "$GITHUB_REF_NAME" "$file" "$file.sig" dist/latest.json dist/latest.yml --verify-tag --title "Феміда NG $version" --notes-file dist/notes.md
+          { CHANGES="$RUNNER_TEMP/changes.md" awk '$0 == "{{CHANGES}}" { while ((getline l < ENVIRON["CHANGES"]) > 0) print l; next } 1' .github/release.md; printf '\nSHA-256 (Windows): `%s`\n' "$sum"; } > dist/notes.md
+          files=("$file" "$file.sig" dist/latest.json dist/latest.yml)
+          for f in dist/NG-Femida-$version-mac.dmg dist/NG-Femida-$version-mac.app.tar.gz dist/NG-Femida-$version-mac.app.tar.gz.sig; do
+            [ -f "$f" ] && files+=("$f")
+          done
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "Феміда NG $version" --notes-file dist/notes.md

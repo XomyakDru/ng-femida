@@ -5,10 +5,29 @@ on:
     branches: [main, 'claude/**']
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  check:
-    runs-on: windows-latest
+  # Логіка й прохід застосунку як користувач: справжні інтерфейс і ядро в Chromium, команди Rust — підробка на Node (test/harness.js)
+  logic:
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Прохід застосунку
+        run: npm run smoke
+
+  # Збірка на Windows і самоперевірка справжнім рушієм: бланк у PNG і PDF, шифрування ключем Windows
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -17,7 +36,46 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
       - run: npm ci
-      - run: npm test
-      - name: Прохід застосунку
-        run: npm run smoke
+      - name: Rust
+        working-directory: src-tauri
+        run: |
+          rustup default stable
+          cargo clippy --locked -- -D warnings
+      # Без ключа підпису оновлень: це перевірка, а не випуск
+      - name: Збірка
+        run: |
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Самоперевірка
+        shell: pwsh
+        run: |
+          $exe = @("src-tauri/target/release/NG Femida.exe", "src-tauri/target/release/ng-femida.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { throw "Немає зібраного застосунку" }
+          $out = Join-Path $env:RUNNER_TEMP "selftest"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest=$out" -PassThru
+          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw "Застосунок не завершився за 2 хвилини" }
+          Get-ChildItem $out | Format-Table Name, Length
+          if (Test-Path "$out/error.txt") { Get-Content "$out/error.txt"; throw "Самоперевірка не пройшла" }
+          if (-not (Test-Path "$out/ok.txt")) { throw "Немає результату самоперевірки (код $($p.ExitCode))" }
+          Add-Type -AssemblyName System.Drawing
+          $img = [System.Drawing.Image]::FromFile("$out/sheet-1.png")
+          "Аркуш: $($img.Width)×$($img.Height)"
+          if ($img.Width -ne 1588 -or $img.Height -ne 2246) { throw "Аркуш не того розміру" }
+          $img.Dispose()
+          if ((Get-Item "$out/sheet.pdf").Length -lt 10000) { throw "PDF замалий" }
+          Copy-Item "$out/*" -Destination "src-tauri/target/release/bundle/nsis/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ng-femida-windows
+          path: src-tauri/target/release/bundle/nsis/
+          retention-days: 7

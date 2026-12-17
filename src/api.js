@@ -1,9 +1,6 @@
 // Дії, які може викликати інтерфейс. Усе виконується на цьому комп’ютері.
-const fs = require('fs');
-const os = require('os');
+// host — файли, мережа й система (Rust, src-tauri/src/host.rs); info — шляхи, версія, система.
 const path = require('path');
-const { execFile } = require('child_process');
-const { clipboard, ClipboardItem, nativeImage, safeStorage, session } = require('electron');
 const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
@@ -21,7 +18,6 @@ const { sendProblem } = require('./problem');
 const { createRules } = require('./rules');
 const { Scheduler } = require('./scheduler');
 const { discordClientId, libraryUrl } = require('../package.json');
-const { toPng, toPdf } = require('./exporter');
 
 // Назви посад може змінити пакет правил, тож список складається щоразу
 const meta = () => ({
@@ -37,19 +33,18 @@ const passport = (raw) => {
 const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const fileName = (s) => String(s).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/, '').slice(0, 80) || 'Документ';
 
-// Адреса вебхука шифрується ключем облікового запису Windows
-const box = {
-  lock: (text) => safeStorage.encryptString(text).toString('base64'),
-  open: (text) => { try { return safeStorage.decryptString(Buffer.from(text, 'base64')); } catch { return ''; } },
-};
-const TMP = path.join(os.tmpdir(), 'ng-femida');
+const b64 = (buf) => Buffer.from(buf).toString('base64');
 
-function createApi({ store, app, shell, dialog, window, notify, changed, update = () => '', lastError = () => '', request = (url, init) => session.fromPartition('send').fetch(url, init), rulesKey }) {
+/** box — шифрування адрес вебхуків і входу (ключем, захищеним обліковим записом Windows). */
+function createApi({ store, host, info, box, notify, changed, update = () => '', lastError = () => '', request, rulesKey }) {
+  const TMP = path.join(info.temp);
   // Файли для друку й перетягування з минулого запуску
-  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ще відкриті в іншій програмі */ }
+  host.remove(TMP).catch(() => { /* ще відкриті в іншій програмі */ });
+  const toPng = async (d) => (await host.render('png', d)).map((x) => Buffer.from(x, 'base64'));
+  const toPdf = async (d) => Buffer.from((await host.render('pdf', d))[0], 'base64');
   const targets = new Targets(store, box);
   const sender = createSender(request);
-  const login = createLogin({ clientId: discordClientId, request, open: (url) => shell.openExternal(url) });
+  const login = createLogin({ clientId: discordClientId, request, open: (url) => host.openUrl(url), host });
   const library = createLibrary({
     url: libraryUrl, request, session: { get: () => (store.data.library ? box.open(store.data.library) : ''), set: (v) => { store.data.library = v ? box.lock(v) : ''; store.save(); } },
   });
@@ -62,10 +57,11 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   const settings = () => store.data.settings;
   const sideRows = (name) => store.list(name).filter((x) => x.side === settings().side);
 
-  const exportDir = () => {
+  const defaultDir = () => path.join(info.documents, 'Феміда NG');
+  const exportDir = async () => {
     const own = settings().exportDir;
-    const dir = own && fs.existsSync(own) ? own : path.join(app.getPath('documents'), 'Феміда NG');
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = own && await host.exists(own) ? own : defaultDir();
+    await host.mkdir(dir);
     return dir;
   };
   const baseName = (d) => fileName(`${d.regNo}${d.status === 'annulled' ? ' (анульовано)' : ''}`);
@@ -149,7 +145,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
   // Помилка для звіту: без імен, пошти, посилань і шляхів
   const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
   const problemInfo = () => ({
-    version: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : os.type()} ${os.release()} ${process.arch}`, error: scrubError(lastError()),
+    version: info.version, os: info.os, error: scrubError(lastError()),
   });
 
   // ---------- кадровий реєстр і таблиці ----------
@@ -188,8 +184,8 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       const s = settings();
       const profile = (p) => ({ ...p, stdSeal: docs.seal(p.position), signatureImage: store.image(p.signature), sealImage: store.image(p.seal) });
       return {
-        meta: meta(), rules: rules.info(), version: app.getVersion(), update: update(), ready: docs.ready(), dataDir: app.getPath('userData'),
-        settings: { ...s, exportDir: s.exportDir || path.join(app.getPath('documents'), 'Феміда NG'), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
+        meta: meta(), rules: rules.info(), version: info.version, update: update(), ready: docs.ready(), dataDir: info.userData,
+        settings: { ...s, exportDir: s.exportDir || defaultDir(), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
         drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
       };
@@ -224,9 +220,9 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       store.save();
     },
     async pickExportDir() {
-      const r = await dialog.showOpenDialog(window(), { title: 'Папка для документів', defaultPath: exportDir(), properties: ['openDirectory', 'createDirectory'] });
-      if (r.canceled) return false;
-      settings().exportDir = r.filePaths[0];
+      const dir = await host.folder('Папка для документів', await exportDir());
+      if (!dir) return false;
+      settings().exportDir = dir;
       store.save();
       return true;
     },
@@ -291,11 +287,11 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
       return p;
     },
     /** Таблиця для Excel у папку з документами: what = journal | registry | cases. */
-    exportCsv({ what }) {
+    async exportCsv({ what }) {
       must(TABLES[what], 'Невідома таблиця.');
       const { name, head, rows } = TABLES[what]();
-      const file = path.join(exportDir(), fileName(`${name} — ${SIDES[settings().side]?.name ?? ''} ${day(now())}`) + '.csv');
-      try { fs.writeFileSync(file, toCsv(head, rows)); } catch (e) {
+      const file = path.join(await exportDir(), fileName(`${name} — ${SIDES[settings().side]?.name ?? ''} ${day(now())}`) + '.csv');
+      try { await host.write(file, toCsv(head, rows)); } catch (e) {
         if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) fail('Файл відкритий в іншій програмі. Закрийте його в Excel і спробуйте ще раз.');
         throw e;
       }
@@ -306,35 +302,35 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     async savePng({ id }) {
       const d = printable(id);
       const pages = await png(d);
-      const dir = exportDir();
+      const dir = await exportDir();
       const files = pages.map((_, i) => path.join(dir, sheetName(d, i, pages.length)));
-      pages.forEach((buf, i) => fs.writeFileSync(files[i], buf));
+      for (const [i, buf] of pages.entries()) await host.write(files[i], buf);
       return { file: files[0], count: files.length };
     },
     async savePdf({ id }) {
       const d = printable(id);
-      const file = path.join(exportDir(), `${baseName(d)}.pdf`);
-      fs.writeFileSync(file, await toPdf(d));
+      const file = path.join(await exportDir(), `${baseName(d)}.pdf`);
+      await host.write(file, await toPdf(d));
       return { file, count: 1 };
     },
     /** Друк — через переглядач PDF: він є в кожній Windows і має повне вікно друку. */
     async print({ id }) {
       const d = printable(id);
-      fs.mkdirSync(TMP, { recursive: true });
       const file = path.join(TMP, `${baseName(d)} ${now()}.pdf`);
-      fs.writeFileSync(file, await toPdf(d));
-      const err = await shell.openPath(file);
+      await host.write(file, await toPdf(d));
+      const err = await host.openPath(file);
       must(!err, 'Не знайдено програму для PDF. Збережіть PDF і надрукуйте його з іншої програми.');
     },
     async copyPage({ id, page }) {
       const pages = await png(printable(id));
       const sheet = pages[Math.min(Number(page) || 0, pages.length - 1)];
-      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([sheet], { type: 'image/png' }) })]);
+      await host.clipPng(b64(sheet));
     },
-    copyText: ({ text }) => clipboard.writeText(clean(text, LONG)),
-    reveal({ file }) {
-      if (file && fs.existsSync(file) && path.dirname(file) === exportDir()) shell.showItemInFolder(file);
-      else return shell.openPath(exportDir()).then(() => null);
+    copyText: ({ text }) => host.clipText(clean(text, LONG)),
+    async reveal({ file }) {
+      const dir = await exportDir();
+      if (file && typeof file === 'string' && path.dirname(file).toLowerCase() === dir.toLowerCase() && await host.exists(file)) await host.reveal(file);
+      else await host.openPath(dir);
       return null;
     },
 
@@ -364,33 +360,27 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     async openTarget({ target, text }) {
       const { url, kind } = targets.get(target);
       must(kind !== 'webhook' && /^https:\/\//.test(url), 'У цього місця немає сторінки.');
-      if (text) await clipboard.writeText(clean(text, LONG));
+      if (text) await host.clipText(clean(text, LONG));
       const direct = discordApp(url);
-      await shell.openExternal(direct && app.getApplicationNameForProtocol('discord://') ? direct : url);
+      await host.openUrl(direct && await host.hasProtocol('discord') ? direct : url);
     },
     async prepareDrag({ id }) {
       const d = printable(id);
       const pages = await png(d);
       const dir = path.join(TMP, String(now()));
-      fs.mkdirSync(dir, { recursive: true });
       const files = pages.map((_, i) => path.join(dir, sheetName(d, i, pages.length)));
-      pages.forEach((buf, i) => fs.writeFileSync(files[i], buf));
+      for (const [i, buf] of pages.entries()) await host.write(files[i], buf);
       drag.clear();
-      drag.set(id, { files, icon: nativeImage.createFromBuffer(pages[0]).resize({ width: 96 }) });
+      drag.set(id, { files });
+      await host.prepareDrag(id, files, b64(pages[0]));
       return { count: files.length };
     },
-    /** Усі аркуші в буфері обміну як файли: одне Ctrl+V прикріплює їх до повідомлення. Electron так не вміє, тому — засобом Windows. */
+    /** Усі аркуші в буфері обміну як файли: одне Ctrl+V прикріплює їх до повідомлення. */
     async copySheets({ id }) {
       await this.prepareDrag({ id });
-      const shellPath = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const done = await new Promise((ok) => {
-        execFile(shellPath, ['-NoProfile', '-NonInteractive', '-STA', '-Command', "$ErrorActionPreference = 'Stop'; Set-Clipboard -LiteralPath ($env:FEMIDA_FILES -split '\\|')"],
-          { windowsHide: true, timeout: 20000, env: { ...process.env, FEMIDA_FILES: drag.get(id).files.join('|') } }, (err) => ok(!err));
-      });
-      must(done, 'Не вдалося скопіювати аркуші. Перетягніть їх мишею.');
+      must(await host.clipFiles(drag.get(id).files), 'Не вдалося скопіювати аркуші. Перетягніть їх мишею.');
       return { count: drag.get(id).files.length };
     },
-    dragItem: ({ id }) => drag.get(id),
 
     // ---------- бібліотека зразків ----------
     /** Обране й перша сторінка зразків за фільтрами; mine — ті, що видає ця посада. Без зв’язку — лише обране й пояснення. */
@@ -471,16 +461,16 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     // ---------- резервна копія ----------
     /** Копія — один файл із вбудованими зображеннями (як у версіях до 1.2.0); відновлення розкладає їх у файли. */
     async backup() {
-      const r = await dialog.showSaveDialog(window(), { title: 'Резервна копія', defaultPath: path.join(exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }] });
-      if (r.canceled) return null;
-      fs.writeFileSync(r.filePath, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
-      return { file: r.filePath };
+      const file = await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${new Date().toISOString().slice(0, 10)}.json`), 'Копія «Феміди NG»', 'json');
+      if (!file) return null;
+      await host.write(file, JSON.stringify({ ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null })) }));
+      return { file };
     },
     async restore() {
-      const r = await dialog.showOpenDialog(window(), { title: 'Відновити з копії', filters: [{ name: 'Копія «Феміди NG»', extensions: ['json'] }], properties: ['openFile'] });
-      if (r.canceled) return false;
+      const file = await host.open('Відновити з копії', 'Копія «Феміди NG»', 'json');
+      if (!file) return false;
       let raw = null;
-      try { raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { /* пояснення дасть перевірка */ }
+      try { raw = JSON.parse(await host.read(file)); } catch { /* пояснення дасть перевірка */ }
       // Пакет правил — з сервера, а не з копії: старіший пакет із файлу не замінює новіший
       const keep = { ...store.data.rules };
       store.replace(raw);
@@ -496,7 +486,7 @@ function createApi({ store, app, shell, dialog, window, notify, changed, update 
     problemInfo,
     /** Розробникові в Telegram через сервер бібліотеки; сервер недоступний — форма на GitHub з тим самим. */
     // error — та помилка, яку показало вікно, коли відкрилося (а не та, що сталася після): надсилається рівно показане, ще раз очищене
-    reportProblem: ({ text, contact, error }) => sendProblem({ library, open: (url) => shell.openExternal(url), info: { ...problemInfo(), error: scrubError(error) }, text, contact }),
+    reportProblem: ({ text, contact, error }) => sendProblem({ library, open: (url) => host.openUrl(url), info: { ...problemInfo(), error: scrubError(error) }, text, contact }),
   };
   return { actions, scheduler, rules };
 }

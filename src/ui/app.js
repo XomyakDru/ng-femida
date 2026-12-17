@@ -31,11 +31,16 @@
     return $('.main', root);
   }
 
+  let going = 0;
   UI.go = async (page, arg = {}) => {
+    // Куди йдемо, відомо одразу: подія ядра (jobs, rules), що прийшла під час переходу, не перемальовує попередню сторінку
+    const seq = ++going;
+    now = [page, arg];
     await UI.leaveEditor();
     await UI.refresh();
+    // Поки чекали на ядро, почався інший перехід — сторінку покаже він
+    if (seq !== going) return;
     if (!UI.state.settings.side || !UI.state.ready) { UI.welcome(root); return; }
-    now = [page, arg];
     const main = shell(page);
     if (page === 'edit') UI.editor(main, arg);
     else await UI.pages[page](main, arg);

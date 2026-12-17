@@ -1,45 +1,53 @@
-// Прохід застосунку як користувач: npm run smoke. Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
-const { app, BrowserWindow, clipboard, safeStorage, session, shell } = require('electron');
+// Прохід застосунку як користувач: npm run smoke (node test/smoke.js [тека знімків]). Справжні інтерфейс і ядро — у Chromium
+// через test/harness.js (команди Rust на Node). Дані — у тимчасовій теці, знімки — у теці з першого аргументу (необов’язково).
 const assert = require('node:assert/strict');
-const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { launch } = require('./harness');
 const { people, samples } = require('./samples');
 const { fakeCloud } = require('./fake-cloud');
 const { SIDES } = require('../src/engine/positions');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
-const shots = process.argv.slice(2).find((x) => !x.startsWith('-') && x !== 'test/smoke.js' && path.isAbsolute(x));
-app.setPath('userData', path.join(dir, 'data'));
-app.setPath('documents', path.join(dir, 'docs'));
-fs.mkdirSync(path.join(dir, 'docs'));
-Object.assign(require('../package.json'), { discordClientId: '1'.repeat(19), libraryUrl: 'http://library.test' });
-require('../src/main');
+const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
+if (shots) fs.mkdirSync(shots, { recursive: true });
+const VERSION = '2.0.0';
+const LIBRARY = new URL(require('../package.json').libraryUrl).host;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
-let wc;
-const js = (code) => wc.executeJavaScript(`(async () => { ${code} })()`, true);
+let h;
+let page;
+const js = (code) => page.evaluate(`(async () => { ${code} })()`);
 const until = async (code, what, ms = 5000) => {
   for (let i = 0; i < ms / 50; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
-  throw new Error(`Не дочекалися: ${what ?? code}`);
+  throw new Error(`Не дочекалися: ${what ?? code} [${await js("return document.querySelector('#toasts').textContent + ' / ' + (document.querySelector('.box')?.textContent ?? '')")}]`);
 };
 const click = async (sel) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`document.querySelector(${JSON.stringify(sel)}).click()`); };
 const fill = async (sel, value) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));`); };
 const call = async (name, arg) => { const r = await js(`return femida.call(${JSON.stringify(name)}, ${JSON.stringify(arg ?? {})})`); assert.ok(r.ok, `${name}: ${r.error}`); return r.value; };
-const shot = async (name) => { if (!shots) return; await wait(350); fs.writeFileSync(path.join(shots, `${name}.png`), (await wc.capturePage()).toPNG()); };
+const shot = async (name) => { if (!shots) return; await wait(350); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const field = (k, inner = '[data-v]') => `[data-fields] > [data-k="${k}"] ${inner}`;
 const pdfPages = (file) => (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length;
+// Шлях, який повернуло ядро (C:\t\...), — справжній файл у тимчасовій теці
+const real = (p) => h.real(p);
+// Запит ядра в мережу (команда net) → Request для сервера бібліотеки → { status, body }
+const toRequest = (req) => {
+  let body;
+  if (req.form) {
+    body = new FormData();
+    for (const x of req.form) { if (x.data === undefined) body.append(x.name, x.value); else body.append(x.name, new Blob([Buffer.from(x.data, 'base64')], { type: x.mime }), x.filename); }
+  } else body = req.body;
+  const headers = { ...req.headers };
+  if (req.form) delete headers['content-type'];
+  return new Request(req.url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
+};
+const reply = async (res) => ({ status: res.status, body: await res.text() });
 
 async function run() {
-  await app.whenReady();
-  // Linux без сховища ключів (CI, xvfb): шифрування недоступне, тож вхід у бібліотеку не зберігся б. Windows має власне
-  if (process.platform === 'linux' && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
-  while (!BrowserWindow.getAllWindows()[0]) await wait(50);
-  const win = BrowserWindow.getAllWindows()[0];
-  wc = win.webContents;
-  const problems = [];
-  wc.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') problems.push(e.message); });
+  h = await launch({ dir, version: VERSION });
+  page = h.main;
+  const { sys } = h;
   await until("document.querySelector('.pickside')", 'вітання');
   await shot('01-welcome');
 
@@ -65,7 +73,12 @@ async function run() {
   await shot('04-editor-ogp');
   // Редактор аркуша: справжня миша — герб, напрямна по центру, скасування
   const at = (k) => js(`const r = [...document.querySelectorAll('[data-desk] [data-b]')].find((e) => e.dataset.b === '${k}').getBoundingClientRect(); const s = document.querySelector('[data-desk] article.sheet').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, mid: s.left + s.width / 2, z: s.width / 794 }`);
-  const mouse = async (type, x, y, extra = {}) => { wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1, ...(type === 'mouseMove' ? { modifiers: ['leftButtonDown'] } : {}), ...extra }); await wait(25); };
+  const mouse = async (type, x, y, { clickCount = 1 } = {}) => {
+    await page.mouse.move(Math.round(x), Math.round(y));
+    if (type === 'mouseDown') await page.mouse.down({ button: 'left', clickCount });
+    if (type === 'mouseUp') await page.mouse.up({ button: 'left', clickCount });
+    await wait(25);
+  };
   const dragTo = async (k, x, y, name) => { const a = await at(k); await mouse('mouseDown', a.x, a.y); await mouse('mouseMove', (a.x + x) / 2, (a.y + y) / 2); await mouse('mouseMove', x, y); if (name) await shot(name); await mouse('mouseUp', x, y); await wait(80); return a; };
   const arms = await at('arms');
   await dragTo('arms', arms.x - 120, arms.y + 10);
@@ -93,12 +106,12 @@ async function run() {
   await wait(400);
   await shot('19-arranged');
   for (const w of [1440, 1300, 1200, 1080]) {
-    win.setSize(w, 680);
+    await page.setViewportSize({ width: w, height: 680 });
     await wait(300);
     assert.ok(await js("const b = document.querySelector('.sheetbar'); return b.scrollHeight <= b.clientHeight"), `панель уміщується: ${w}`);
   }
   await shot('24-small');
-  win.setSize(1440, 900);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await wait(300);
   // Чернетка зберігається сама й зникає після підписання
   await wait(1200);
@@ -110,10 +123,10 @@ async function run() {
   const first = (await call('state')).docs[0];
   const png = await call('savePng', { id: first.id });
   assert.equal(png.count, 1);
-  const head = fs.readFileSync(png.file);
+  const head = fs.readFileSync(real(png.file));
   assert.deepEqual([head.readUInt32BE(16), head.readUInt32BE(20)], [1588, 2246]);
-  assert.equal(pdfPages((await call('savePdf', { id: first.id })).file), 1);
-  if (shots) fs.copyFileSync(png.file, path.join(shots, 'sheet-post.png'));
+  assert.equal(pdfPages(real((await call('savePdf', { id: first.id })).file)), 1);
+  if (shots) fs.copyFileSync(real(png.file), path.join(shots, 'sheet-post.png'));
   assert.match(await js(`return Paper.plain((await femida.call('view', { id: ${JSON.stringify(first.id)} })).value)`), /Петра Зміненого/);
   // Підписаний документ: печатку пересунуто, зміна збережена
   await click('[data-a=arrange]');
@@ -192,17 +205,20 @@ async function run() {
   const v = (await call('state')).docs[0];
   const many = await call('savePng', { id: v.id });
   assert.equal(many.count, pages);
-  assert.equal(pdfPages((await call('savePdf', { id: v.id })).file), pages);
-  for (const f of fs.readdirSync(path.dirname(many.file)).filter((x) => x.startsWith('ВИР') && x.endsWith('.png'))) {
-    const b = fs.readFileSync(path.join(path.dirname(many.file), f));
+  assert.equal(pdfPages(real((await call('savePdf', { id: v.id })).file)), pages);
+  const pngDir = path.dirname(real(many.file));
+  const sheets = fs.readdirSync(pngDir).filter((x) => x.startsWith('ВИР') && x.endsWith('.png'));
+  assert.equal(sheets.length, pages);
+  for (const f of sheets) {
+    const b = fs.readFileSync(path.join(pngDir, f));
     assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [1588, 2246], f);
-    if (shots) fs.copyFileSync(path.join(path.dirname(many.file), f), path.join(shots, `sheet-${f}`));
+    if (shots) fs.copyFileSync(path.join(pngDir, f), path.join(shots, `sheet-${f}`));
   }
   await shot('09-doc-court');
   await call('copyText', { text: 'Текст' });
-  assert.equal(await clipboard.readText(), 'Текст');
+  assert.equal(sys.clipboard.text, 'Текст');
   await call('copyPage', { id: v.id, page: 0 });
-  assert.ok(await clipboard.has('image/png'), 'аркуш у буфері обміну');
+  assert.ok(sys.clipboard.png?.subarray(1, 4).toString() === 'PNG', 'аркуш у буфері обміну');
 
   // Журнал: пошук по тексту документа
   await js("await UI.go('journal')");
@@ -212,9 +228,8 @@ async function run() {
   await until("document.querySelector('.list .empty')", 'нічого не знайдено');
 
   // Повідомити про проблему: вікно показує, що буде надіслано; сервер бібліотеки недоступний — форма на GitHub з текстом
-  const browser = shell.openExternal;
   let report = '';
-  shell.openExternal = async (url) => { report = url; };
+  sys.onOpen = (url) => { report = url; };
   assert.equal((await js("return femida.call('renumber', { id: " + JSON.stringify(v.id) + ", regNo: '' })")).error, 'Впишіть номер.');
   // Помилка фонової дії (автозбереження чернетки) людині не показується й «останньою» не стає
   assert.equal((await js("return femida.call('saveDraft', { type: 'немає' })")).ok, false);
@@ -225,7 +240,7 @@ async function run() {
   await click('[data-a=report]');
   await until("document.querySelector('.box [data-sends]')", 'вікно звіту');
   const sends = await js("return document.querySelector('.box [data-sends]').textContent");
-  assert.ok(sends.includes(`Феміда NG ${app.getVersion()}`) && sends.includes('Впишіть номер.'), sends);
+  assert.ok(sends.includes(`Феміда NG ${VERSION}`) && sends.includes('Впишіть номер.'), sends);
   await click('.box [data-ok]');
   await until("document.querySelector('#toasts').textContent.includes('від 5 знаків')", 'порожній звіт не надсилається');
   await fill('.box [name=text]', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.');
@@ -236,9 +251,9 @@ async function run() {
   assert.equal(await js("return document.querySelector('.box')"), null, 'вікно звіту закрито');
   const issue = new URL(report);
   assert.equal(`${issue.origin}${issue.pathname}`, 'https://github.com/XomyakDru/ng-femida/issues/new');
-  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error'), issue.searchParams.get('steps')], ['bug.yml', app.getVersion(), 'Впишіть номер.', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.']);
+  assert.deepEqual([issue.searchParams.get('template'), issue.searchParams.get('version'), issue.searchParams.get('error'), issue.searchParams.get('steps')], ['bug.yml', VERSION, 'Впишіть номер.', 'Не змінюється номер документа.\nНатискаю «Зберегти» — пише помилку.']);
   assert.ok(issue.searchParams.get('os'));
-  shell.openExternal = browser;
+  sys.onOpen = null;
 
   // «Сьогодні»: засідання за 5 годин відкривається з першої сторінки
   const soon = await call('saveCase', { kind: 'civil', court: 'appeal', title: 'Позов про поновлення на посаді', plaintiffName: 'Ганна Позивач', status: 'hearing', hearingAt: Date.now() + 5 * 3600e3, hearingPlace: 'Капітолій' });
@@ -261,7 +276,7 @@ async function run() {
   assert.equal(await js("return document.querySelector('[data-numwarn]')"), null, 'без пропусків попередження немає');
 
   // Таблиці для Excel: журнал і справи — у папку з документами
-  const csvDir = path.join(dir, 'docs', 'Феміда NG');
+  const csvDir = real(h.win('docs', 'Феміда NG'));
   const csv = async (start) => {
     for (let i = 0; i < 100; i += 1) {
       const f = fs.existsSync(csvDir) && fs.readdirSync(csvDir).find((x) => x.startsWith(start) && x.endsWith('.csv'));
@@ -295,11 +310,18 @@ async function run() {
   assert.match(await csv('Кадри'), /\r\nОрест Взірець;101;Суддя першої інстанції;;[^;]+, [^;]+;2;/);
 
   // Бібліотека: поділитися вироком, знайти його, додати в обране, створити за ним новий
-  const net = session.fromPartition('send').protocol;
   let answer = { verdict: 'reject', reason: 'У тексті лишилося ім’я. Замініть його на «……».' };
   const cloud = await fakeCloud(async () => answer);
-  net.handle('http', (req) => cloud.handle(req));
-  net.handle('https', async () => Response.json({ access_token: 'token-1-yurii' }));
+  // Сервер бібліотеки — справжній код у пам’яті; Discord видає ключ доступу людини з id 1
+  let libraryUp = true;
+  sys.net = async (req) => {
+    const { host } = new URL(req.url);
+    if (host === LIBRARY) {
+      if (!libraryUp) throw new Error('ERR_INTERNET_DISCONNECTED: немає мережі');
+      return reply(await cloud.handle(toRequest(req)));
+    }
+    return { status: 200, body: JSON.stringify({ access_token: 'token-1-yurii' }) };
+  };
   // Звіт про проблему з сервером: розробникові в Telegram, лише те, що показано у вікні
   await js("await UI.go('settings')");
   await click('[data-a=report]');
@@ -312,14 +334,15 @@ async function run() {
   assert.equal(cloud.telegram.sent.length, 1);
   assert.match(cloud.telegram.sent[0].text, /^Феміда NG \d[\w.-]* · .+\nПомилка: Впишіть номер\.\n─+\nТекст:\n│ Звіт через сервер бібліотеки\n─+\nЗв’язок: не вказано$/);
   assert.equal(cloud.telegram.sent[0].parse_mode, undefined);
-  const realOpen = shell.openExternal;
-  shell.openExternal = async (url) => { const q = new URL(url).searchParams; assert.equal(q.get('scope'), 'identify'); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };
+  // Браузер людини: Discord одразу повертає на адресу застосунку з кодом
+  const authorized = [];
+  sys.onOpen = (url) => { const q = new URL(url).searchParams; authorized.push(q.get('scope')); fetch(`${q.get('redirect_uri')}?code=1&state=${q.get('state')}`).catch(() => {}); };
   await js("await UI.go('library')");
   await until("document.querySelector('.empty')", 'порожня бібліотека');
   await shot('12-library-empty');
   await js(`await UI.go('doc', { id: ${JSON.stringify(v.id)} })`);
   await click('[data-a=share]');
-  await until("document.querySelector('[data-desk] article.sheet')", 'зразок на бланку');
+  await until("document.querySelector('[name=title]') && document.querySelector('[data-desk] article.sheet')", 'зразок на бланку');
   assert.doesNotMatch(await js("return [...document.querySelectorAll('.work textarea, .work input')].map((x) => x.value).join(' ') + document.querySelector('[data-desk]').textContent"), /Умовн|Леся/);
   await fill('[name=title]', 'Вирок зі штрафом');
   await fill('[name=note]', 'Коли обвинувачений визнав вину');
@@ -328,6 +351,7 @@ async function run() {
   await click('.box [data-ok]');
   await until("document.querySelector('.note.warn')?.textContent.includes('лишилося ім’я')", 'пояснення відмови');
   answer = { verdict: 'publish', reason: '' };
+  await until("!document.querySelector('[data-send]').disabled", 'кнопка знову доступна');
   await click('[data-send]');
   await until("document.querySelector('.list .chip.ok')", 'мій зразок у бібліотеці');
   await shot('12-library-mine');
@@ -397,8 +421,8 @@ async function run() {
   await click('[data-a=fav]');
   await until("document.querySelector('[data-a=fav]')?.textContent.includes('Прибрати')", 'в обраному');
   // Без зв’язку обране працює
-  net.unhandle('http');
-  net.handle('http', () => Response.error());
+  assert.deepEqual(authorized, ['identify'], 'вхід у бібліотеку через Discord — один раз, лише identify');
+  libraryUp = false;
   await js("await UI.go('library')");
   await until("document.querySelector('[data-again]')", 'немає зв’язку');
   await shot('12-library-offline');
@@ -409,20 +433,20 @@ async function run() {
   await shot('12-library-use');
   await js("await UI.go('create')");
   for (const d of (await call('state')).drafts) await call('removeRow', { list: 'drafts', id: d.id });
-  net.unhandle('https');
+  sys.net = null;
   cloud.stop();
-  shell.openExternal = realOpen;
+  sys.onOpen = null;
 
   // Публікація: два сервери Discord одним натисканням, форум — у браузері
   const got = [];
-  session.fromPartition('send').protocol.handle('https', async (req) => {
-    const form = await req.formData();
+  sys.net = async (req) => {
+    const form = await toRequest(req).formData();
     got.push({ url: req.url, ...JSON.parse(form.get('payload_json')), files: await Promise.all(v.pages.map(async (_, i) => Buffer.from(await form.get(`files[${i}]`).arrayBuffer()))) });
-    return new Response('{"id":"1","channel_id":"2"}', { headers: { 'content-type': 'application/json' } });
-  });
+    return { status: 200, body: '{"id":"1","channel_id":"2"}' };
+  };
   v.pages = Array(pages).fill(0);
   let opened = '';
-  shell.openExternal = async (url) => { opened = url; };
+  sys.onOpen = (url) => { opened = url; };
   await js("await UI.go('publish')");
   await shot('13-publish-empty');
   const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
@@ -451,8 +475,13 @@ async function run() {
   await click('.dest [data-open]');
   await until("document.querySelector('#toasts').textContent.includes('Текст скопійовано')", 'форум відкрито');
   assert.equal(opened, 'https://forum.ng-gta5.com/forums/412');
-  assert.match(await clipboard.readText(), /^ВИРОК ІМЕНЕМ ШТАТУ NG № ВИР-001/);
+  assert.match(sys.clipboard.text, /^ВИРОК ІМЕНЕМ ШТАТУ NG № ВИР-001/);
   assert.equal((await call('prepareDrag', { id: v.id })).count, pages);
+  // Перетягування аркушів: файли підготовлено для системи (prepare_drag)
+  const dragged = [...sys.drags.values()];
+  assert.equal(dragged.length, 1);
+  assert.equal(dragged[0].length, pages);
+  assert.ok(dragged[0].every((f) => fs.existsSync(real(f)) && f.endsWith('.png')), 'аркуші для перетягування є на диску');
   await shot('17-sent');
   await js("document.querySelector('.box [data-no]').click()");
   // З власного акаунта: канал відкрито, усі аркуші в буфері обміну файлами
@@ -460,11 +489,11 @@ async function run() {
   await js('await UI.refresh()');
   await click('[data-a=publish]');
   await click(`.dest[data-t="${own.id}"] [data-open]`);
-  // Аркуші малюються й копіюються через PowerShell, якому застосунок дає до 20 секунд: перший запуск на машині CI буває довгим
   await until("document.querySelector('#toasts').textContent.includes('Аркуші скопійовано')", 'канал відкрито', 25000);
   assert.match(opened, /channels\/3{19}\/4{19}$/);
-  const pasted = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-Command', '(Get-Clipboard -Format FileDropList).Count'], { encoding: 'utf8' });
-  assert.equal(Number(pasted), pages);
+  // У буфері обміну — файли аркушів (clip_files)
+  assert.equal(sys.clipboard.files.length, pages);
+  assert.ok(sys.clipboard.files.every((f) => fs.existsSync(real(f)) && f.endsWith('.png')), 'аркуші в буфері є на диску');
   await shot('17-own');
   await click(`.dest[data-t="${own.id}"] [data-copy]`);
   await until("document.querySelector('#toasts').textContent.includes('Текст скопійовано')", 'текст');
@@ -574,11 +603,12 @@ async function run() {
       await until("document.querySelector('[data-desk] article.sheet')", `${position} ${t.key}`);
     }
   }
-  assert.deepEqual(problems, []);
+  assert.deepEqual(sys.problems, []);
   console.log('Прохід успішний');
 }
 
-run().then(() => 0, (e) => { console.error(e); return 1; }).then((code) => {
+run().then(() => 0, (e) => { console.error(e); if (h) console.error('Повідомлення консолі:', h.sys.problems); return 1; }).then(async (code) => {
+  await h?.stop().catch(() => {});
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* теку ще тримає застосунок */ }
-  app.exit(code);
+  process.exit(code);
 });

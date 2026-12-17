@@ -38,10 +38,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   radial-gradient(820px 640px at -6% 104%, rgba(92, 84, 255, 0.2), transparent 62%), var(--bg); }
 .sky::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
   background-size: 44px 44px; mask-image: radial-gradient(1100px 760px at 72% 12%, #000, transparent 78%); }
-.titlebar { position: fixed; inset: 0 0 auto 0; height: 44px; display: flex; align-items: center; padding-left: 20px; font: 500 11px var(--head); color: var(--ink-3); -webkit-app-region: drag; z-index: 5; }
 
 /* ── каркас ── */
-.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100vh; padding-top: 44px; }
+.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100vh; }
 .side { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 16px 16px; min-height: 0; overflow: auto; }
 .side .who { display: flex; gap: 12px; align-items: center; padding: 12px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); text-align: left; cursor: pointer; width: 100%; }
 .side .who:hover { border-color: var(--line-2); background: var(--glass-2); }

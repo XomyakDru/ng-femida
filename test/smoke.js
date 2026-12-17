@@ -12,7 +12,7 @@ const { SIDES } = require('../src/engine/positions');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const LIBRARY = new URL(require('../package.json').libraryUrl).host;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });

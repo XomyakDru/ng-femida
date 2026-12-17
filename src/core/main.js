@@ -113,11 +113,16 @@ async function start() {
   let api;
   let scheduler;
   let rules;
+  // Стан для системи: трей, автозапуск, вихід без вікна, коли нічого не лишилося
+  const life = () => {
+    if (!scheduler) return;
+    call('lifecycle', { pending: scheduler.pending().length, busy: active > 0 || scheduler.running, autostart: store.data.settings.autostart === true }).catch(() => {});
+  };
+  // Заплановане змінилося: перевірка часу, стан для системи, список на сторінці «Публікація»
   const changed = () => {
     if (!scheduler) return;
-    const count = scheduler.pending().length;
-    if (count) scheduler.start(); else scheduler.stop();
-    call('lifecycle', { pending: count, busy: active > 0 || scheduler.running, autostart: store.data.settings.autostart === true }).catch(() => {});
+    if (scheduler.pending().length) scheduler.start(); else scheduler.stop();
+    life();
     push('jobs');
   };
   ({ actions: api, scheduler, rules } = createApi({
@@ -159,7 +164,8 @@ async function start() {
     }
     // Відповідь могла вже бути непотрібною (вікно закрили) — це не помилка
     await call('reply', { id, value: JSON.parse(JSON.stringify(value)) }).catch(() => {});
-    if (counts) changed();
+    // Після кожної дії — лише стан для системи: подія jobs тут перемальовувала б сторінку без кінця
+    if (counts) life();
   });
   await listen('tick', () => { if (scheduler.timer) scheduler.tick(); });
   // Вихід: спершу дописати дані на диск

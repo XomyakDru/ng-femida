@@ -27,8 +27,11 @@
       <g fill="${ink}" font-family="Arial, 'Liberation Sans', 'IBM Plex Sans', sans-serif" font-weight="700" text-anchor="middle">
         <text font-size="${size}" letter-spacing=".4"><textPath href="#st${sealN}" startOffset="50%">${esc(top)}</textPath></text>
         <text font-size="13" letter-spacing=".6"><textPath href="#sb${sealN}" startOffset="50%">${esc(bottom)}</textPath></text>
-        <circle cx="11.7" cy="100" r="2"/><circle cx="188.3" cy="100" r="2"/></g></svg><i></i></span>`;
+        <circle cx="11.7" cy="100" r="2"/><circle cx="188.3" cy="100" r="2"/></g></svg><i class="${App.mark(seal.mark)}"></i></span>`;
   };
+  // Емблема фракції — клас із маскою (paper.css); у центрі печатки й на бланку. Без фракції — орел із печатки зразка
+  const MARKS = ['npu', 'ngu', 'sbu', 'dbr', 'dvk', 'emd', 'tsn'];
+  App.mark = (brand) => (MARKS.includes(brand) ? `fmark f-${brand}` : '');
 
   // Фото чи скан підпису → PNG із прозорим тлом, обрізаний по краях, не більший за 600×200.
   // Рівень паперу визначається за найсвітлішими пікселями, тож підходить і не зовсім біле фото.
@@ -188,6 +191,9 @@
       <div class="foot"><span>${signed ? `Підписано${doc.phrase ? ` ${t(doc.phrase)}` : ''} · ${esc(App.dt(doc.publishedAt))}${doc.approval?.approverName && !doc.approval.signOnApprove ? ` · затверджено: ${t(doc.approval.approverName)}` : ''}` : 'Проєкт документа — не підписано'}</span><span>${doc.verify ? `Код перевірки: <b class="mono">${esc(doc.verify)}</b>` : ''}</span></div>
     </article>`;
   };
+  // Документи фракцій: «# Розділ» — підзаголовок, «| Рядок | значення» — рядок таблиці
+  const ROW = /^\|\s*([^|]+?)\s*\|\s*([\s\S]*)$/;
+  App.row = (s) => String(s ?? '').match(ROW)?.slice(1) ?? null;
   App.paper = (doc) => {
     if (isOgp(doc)) return ogpPaper(doc);
     const wm = doc.status === 'annulled' ? '<div class="wm">АНУЛЬОВАНО</div>' : ['draft', 'pending', 'preview', 'rejected'].includes(doc.status) ? '<div class="wm draft">ПРОЄКТ</div>' : '';
@@ -195,6 +201,9 @@
       const s = typo(p);
       // «П О С Т А Н О В Л Я Ю:» — розрядка між літерами, двокрапка впритул
       if (DIRECTIVE.test(s)) { const w = Array.from(s.slice(0, -1).trim()); return `<p class="dir"><span>${esc(w.slice(0, -1).join(''))}</span>${esc(w.at(-1) ?? '')}:</p>`; }
+      if (s.startsWith('# ')) return `<p class="sec">${rich(s.slice(2))}</p>`;
+      const row = App.row(s);
+      if (row) return `<p class="kvr"><span>${rich(row[0])}</span><span>${rich(row[1])}</span></p>`;
       const m = s.match(/^(\d+)\.\s+([\s\S]*)$/);
       if (m) return `<p class="item${ragged(m[2])}">${m[1]}.&nbsp;${rich(m[2])}</p>`;
       const b = s.match(/^([•◦])\s+([\s\S]*)$/);
@@ -209,14 +218,20 @@
     const reg = doc.regNo ? (String(doc.regNo).startsWith('№') ? doc.regNo : `№ ${doc.regNo}`) : '№ ___';
     const independent = /ПРОКУРОР|СУД/.test(doc.organ ?? '');
     const date = doc.publishedAt || doc.date || Date.now();
-    return `<article class="sheet${doc.formal ? ' formal' : ''}">${wm}<div class="sbody"><div class="txt">
-      <img class="arms" src="img/arms.png" alt="Герб штату NG">
+    const brand = MARKS.includes(doc.brand) ? doc.brand : '';
+    // Фракції мають власний бланк: емблема ліворуч, орган і підрозділ, лінійка її кольору
+    const top = brand ? `<div class="fhead"><img class="arms" src="img/f-${brand}.svg" alt="Емблема"><div>
+        <div class="org1">ШТАТ NG</div>
+        <div class="org2">${t(doc.organ)}</div>
+        ${doc.unit ? `<div class="org3">${t(doc.unit)}</div>` : ''}</div></div>` : `<img class="arms" src="img/arms.png" alt="Герб штату NG">
       <div class="org1">ШТАТ NG</div>
       ${independent ? '' : '<div class="org2">ДЕРЖАВНА ВИКОНАВЧА ВЛАДА ШТАТУ&nbsp;NG</div>'}
-      <div class="org3">${t(doc.organ)}</div>
+      <div class="org3">${t(doc.organ)}</div>`;
+    return `<article class="sheet${doc.formal ? ' formal' : ''}${brand ? ` fac b-${brand}${doc.look === 'card' ? ' fcard' : ''}` : ''}">${wm}<div class="sbody"><div class="txt">
+      ${top}
       <hr class="rule2">
       <div class="meta"><b>${esc(h[0] ?? '')} ${esc(reg)}</b><span>${esc(App.dlong(date))}</span></div>
-      <div class="meta m2"><span class="cls">КЛАСИФІКАЦІЯ: ${esc(doc.classification ?? 'ОФІЦІЙНИЙ')}</span><span>м. Лос-Сантос, Капітолій</span></div>
+      <div class="meta m2"><span class="cls">КЛАСИФІКАЦІЯ: ${esc(doc.classification ?? 'ОФІЦІЙНИЙ')}</span><span>${brand ? t(doc.city) : 'м. Лос-Сантос, Капітолій'}</span></div>
       <div class="kind">${esc(kind)}</div>${court ? `<div class="kind2">${esc(h[1])}</div>` : ''}
       ${shownTitle(doc.title, h) ? `<div class="ttl">${t(shownTitle(doc.title, h))}</div>` : ''}
       ${body}</div>
@@ -235,11 +250,12 @@
   // Довгий документ не тягнеться одним «рулоном»: текст переходить на наступний аркуш A4 (210×297),
   // унизу кожного — «Сторінка N з M». Шапка — лише на першому аркуші, підпис і печатка — на останньому,
   // заголовки розділів («УХВАЛИВ:») не лишаються самі внизу аркуша.
-  const isHead = (el) => el.matches('p.dir, p.odir, .kind, .kind2, .ttl, .ottl, .okind, .meta, .ometa, .rule2, .org1, .org2, .org3, .oorg, .arms, .oarms');
+  const isHead = (el) => el.matches('p.dir, p.odir, p.sec, .fhead, .kind, .kind2, .ttl, .ottl, .okind, .meta, .ometa, .rule2, .org1, .org2, .org3, .oorg, .arms, .oarms');
   function splitP(p, fits, min = 3) {
     // Абзац, що не вміщується: ділимо за словами — скільки влізе на цей аркуш, решта переходить далі
     const words = [];
-    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    // Рядок таблиці ділиться лише за значенням: його назва лишається цілою
+    const walk = document.createTreeWalker(p.matches('.kvr') ? p.lastElementChild : p, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) for (const m of n.data.matchAll(/\S{1,60}/g)) words.push([n, m.index + m[0].length]);
     if (words.length < 2) return null;
     const make = (k) => {
@@ -380,9 +396,11 @@
 
   App.rich = rich;
 
+  /** Абзац для Discord: підзаголовок — жирним, рядок таблиці — «**Рядок:** значення». */
+  App.line = (s) => { const row = App.row(s); return row ? `**${row[0]}:** ${row[1]}` : s.startsWith('# ') ? `\n**${s.slice(2)}**` : s; };
   /** Текст документа без оформлення — для повідомлення в Discord. */
   App.plain = (doc) => [
-    `**${(doc.heading ?? []).join(' ')} № ${doc.regNo}**`, ...(doc.title ? [`**${typo(doc.title)}**`] : []), '', ...(doc.body ?? []).map(typo), '',
+    `**${(doc.heading ?? []).join(' ')} № ${doc.regNo}**`, ...(doc.title ? [`**${typo(doc.title)}**`] : []), '', ...(doc.body ?? []).map(typo).map((s) => App.line(s)), '',
     `${typo(doc.signerTitle)} ${doc.signerName}`, App.dlong(doc.publishedAt || doc.date || Date.now()),
   ].join('\n');
 })();

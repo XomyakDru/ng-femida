@@ -18,7 +18,8 @@
     return walk(el).replace(/\*\*\*\*/g, '').trim();
   };
   // У пункті «- текст» змінюється лише текст, риска лишається
-  const body = (el) => (el.matches('p.dash') && el.children.length > 1 ? el.lastElementChild : el);
+  // і в рядку таблиці змінюється лише значення
+  const body = (el) => (el.matches('p.dash, p.kvr') && el.children.length > 1 ? el.lastElementChild : el);
   const write = (el, text) => {
     const t = body(el);
     if (el.matches('p.dir') && /:$/.test(text)) {
@@ -35,7 +36,7 @@
     if (x.hide) { css.display = 'none'; return; }
     if (x.size) { css.fontSize = `${x.size}px`; css.lineHeight = '1.3'; }
     if (x.w) { css.width = `${x.w}px`; css.maxWidth = 'none'; css.boxSizing = 'border-box'; }
-    if (x.align) { css.textAlign = x.align; css.justifyContent = { left: 'flex-start', center: 'center', right: 'flex-end' }[x.align] ?? ''; for (const c of el.matches('p.dash') ? el.children : []) c.style.textAlign = x.align; }
+    if (x.align) { css.textAlign = x.align; css.justifyContent = { left: 'flex-start', center: 'center', right: 'flex-end' }[x.align] ?? ''; for (const c of el.matches('p.dash, p.kvr') ? el.children : []) c.style.textAlign = x.align; }
     if (x.bold !== undefined) css.fontWeight = x.bold ? '700' : '400';
     if (x.italic !== undefined) css.fontStyle = x.italic ? 'italic' : 'normal';
     if (x.color) css.color = x.color;
@@ -175,7 +176,7 @@
     mark(root);
     before(root, structuredClone(items));
     const get = (k) => { const el = root.querySelector(`[data-b="${k}"]`); return el && el.style.display !== 'none' ? read(body(el)).replaceAll('**', '').replace(/\s*\n\s*/g, ' ') : ''; };
-    const text = $$('.txt > p', root).filter((p) => p.style.display !== 'none').map((p) => `${p.matches('.dash') ? '- ' : ''}${read(body(p))}`);
+    const text = $$('.txt > p', root).filter((p) => p.style.display !== 'none').map((p) => (p.matches('.kvr') ? `**${read(p.firstElementChild)}:** ${read(body(p))}` : p.matches('.sec') ? `\n**${read(p)}**` : `${p.matches('.dash') ? '- ' : ''}${read(body(p))}`));
     const title = get('ttl');
     return [`**${[get('kind'), get('kind2')].filter(Boolean).join(' ')} № ${doc.regNo}**`, ...(title ? [`**${title}**`] : []), '', ...text, '', `${get('pos')} ${get('nm')}`.trim(), get('date') || Paper.dlong(doc.publishedAt)].join('\n');
   };

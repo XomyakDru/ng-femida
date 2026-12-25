@@ -9,7 +9,7 @@ const { fakeOAuth } = require('./fake-oauth');
 const UI = path.join(__dirname, '..', 'src', 'ui');
 const ORIGIN = 'http://tauri.localhost';
 const ROOT = 'C:\\t';
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 // Підробка window.__TAURI__ у кожній сторінці: invoke іде в Node, події приходять з Node
 const INIT = `(() => {

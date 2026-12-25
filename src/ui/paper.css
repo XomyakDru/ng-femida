@@ -122,3 +122,45 @@
 .sheet .xstamp { position: absolute; height: auto; mix-blend-mode: multiply; user-select: none; z-index: 2; }
 .sheet .foot .mono { font-size: 0.94em; letter-spacing: -0.01em; }
 .sheet .xtext { position: absolute; z-index: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+/* Бланк фракції: емблема ліворуч, орган і підрозділ, лінійка її кольору; розділи й таблиці */
+.b-npu { --fac: #1b3f8f; } .b-ngu { --fac: #3f5a1e; } .b-sbu { --fac: #0f5a63; } .b-dbr { --fac: #7a4710; } .b-dvk { --fac: #3d4654; } .b-emd { --fac: #a3262f; } .b-tsn { --fac: #5b2a91; }
+.sheet.fac { padding-top: 50px; }
+.sheet .fhead { display: grid; grid-template-columns: 86px 1fr; gap: 20px; align-items: center; }
+.sheet .fhead .arms { width: 86px; height: 86px; margin: 0; }
+.sheet .fhead .org1 { font: 700 11.5px/1.4 var(--sans); letter-spacing: 0.3em; color: var(--fac); text-align: left; }
+.sheet .fhead .org2 { font: 700 18px/1.25 var(--doc); text-align: left; margin-top: 3px; }
+.sheet .fhead .org3 { font: 400 16px/1.3 var(--doc); text-align: left; margin-top: 3px; color: #333a47; }
+.sheet.fac .rule2 { border-top: 3px solid var(--fac); border-bottom: 1px solid var(--fac); height: 7px; margin: 14px 0 9px; }
+.sheet.fac .meta { padding: 0; }
+.sheet.fac .kind { color: var(--fac); margin-top: 24px; letter-spacing: 0.03em; }
+.sheet.fac .ttl { margin-top: 7px; }
+/* Емблема водяним знаком: ледь помітна, тексту не заважає */
+.sheet.fac::before { content: ""; position: absolute; left: 50%; top: 53%; width: 430px; height: 430px; margin: -215px 0 0 -215px; opacity: 0.045; pointer-events: none; background: center / contain no-repeat; }
+.sheet.b-npu::before { background-image: url(img/f-npu.svg); } .sheet.b-ngu::before { background-image: url(img/f-ngu.svg); } .sheet.b-sbu::before { background-image: url(img/f-sbu.svg); } .sheet.b-dbr::before { background-image: url(img/f-dbr.svg); }
+.sheet.b-dvk::before { background-image: url(img/f-dvk.svg); } .sheet.b-emd::before { background-image: url(img/f-emd.svg); } .sheet.b-tsn::before { background-image: url(img/f-tsn.svg); }
+.sheet p.sec { text-indent: 0; text-align: left; font: 600 11.5px/1.35 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--fac, #1c3a5e); margin: 13px 0 4px; padding-bottom: 4px; border-bottom: 1.2px solid var(--fac, #1c3a5e); }
+.sheet p.sec + p:not(.kvr) { margin-top: 8px; }
+.sheet p.kvr { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 0 16px; text-indent: 0; text-align: left; margin: 0; padding: 3.6px 0; border-bottom: 0.6px solid #cbd1dc; }
+.sheet p.kvr > span:first-child { color: #4b5466; }
+.sheet p.kvr.cont > span:only-child { grid-column: 2; color: inherit; }
+.sheet p.kvr.cut { text-align-last: auto; border-bottom: 0; }
+.sheet p.kvr + p:not(.kvr):not(.sec) { margin-top: 10px; }
+.sheet.tight p.kvr { margin: 0; padding: 2.5px 0; }
+.sheet.tight p.sec { margin: 9px 0 3px; }
+.sheet.fac.tight .kind { margin-top: 14px; }
+/* Посвідчення, перепустки, дипломи: рамка й велика емблема по центру */
+.sheet.fcard { padding: 74px 92px 66px; }
+.sheet.fcard::after { content: ""; position: absolute; inset: 34px; border: 3px solid var(--fac); outline: 1px solid var(--fac); outline-offset: -9px; pointer-events: none; }
+.sheet.fcard .fhead { display: block; text-align: center; }
+.sheet.fcard .fhead .arms { width: 128px; height: 128px; margin: 0 auto 16px; }
+.sheet.fcard .fhead .org1, .sheet.fcard .fhead .org2, .sheet.fcard .fhead .org3 { text-align: center; }
+.sheet.fcard .kind { font-size: 27px; margin-top: 34px; letter-spacing: 0.08em; }
+.sheet.fcard .ttl { font-size: 19px; margin: 10px 0 24px; }
+.sheet.fcard::before { opacity: 0.06; width: 520px; height: 520px; margin: -260px 0 0 -260px; top: 58%; }
+/* Емблема-маска: колір — із тла елемента */
+.fmark { display: block; background: currentColor; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+.fmark.f-npu { -webkit-mask-image: url(img/f-npu.svg); mask-image: url(img/f-npu.svg); } .fmark.f-ngu { -webkit-mask-image: url(img/f-ngu.svg); mask-image: url(img/f-ngu.svg); }
+.fmark.f-sbu { -webkit-mask-image: url(img/f-sbu.svg); mask-image: url(img/f-sbu.svg); } .fmark.f-dbr { -webkit-mask-image: url(img/f-dbr.svg); mask-image: url(img/f-dbr.svg); }
+.fmark.f-dvk { -webkit-mask-image: url(img/f-dvk.svg); mask-image: url(img/f-dvk.svg); } .fmark.f-emd { -webkit-mask-image: url(img/f-emd.svg); mask-image: url(img/f-emd.svg); }
+.fmark.f-tsn { -webkit-mask-image: url(img/f-tsn.svg); mask-image: url(img/f-tsn.svg); } .fmark.f-dvv { -webkit-mask-image: url(img/seal-eagle.png); mask-image: url(img/seal-eagle.png); }
+.sealc i.fmark { left: 20%; top: 20%; width: 60%; height: 60%; background: var(--seal); }

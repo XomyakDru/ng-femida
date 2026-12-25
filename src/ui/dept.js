@@ -82,10 +82,11 @@
     const live = targetsOf(c).some((t) => t.auto && t.ready);
     const board = c.folder ? UI.state.folders.filter((x) => x.kind === c.folder) : [];
     const tab = c.folder ? view.tab[key] ?? 'board' : 'feed';
-    root.innerHTML = `<div class="head chan"><div class="grow"><h1>${UI.icon(c.folder ? c.icon : 'hash')}${esc(c.name)}</h1></div>${c.folder ? `<div class="tabs2"><button class="btn sm${tab === 'board' ? ' on' : ''}" data-tab="board">Дошка</button><button class="btn sm${tab === 'feed' ? ' on' : ''}" data-tab="feed">Стрічка</button></div><button class="btn pri" data-newfolder>${UI.icon('plus')}${esc(kindOf(c.folder).add)}</button>` : ''}</div>
+    root.innerHTML = `<div class="head chan"><div class="grow"><h1>${UI.icon(c.folder ? c.icon : 'hash')}${esc(c.name)}</h1></div>${c.folder ? `<div class="tabs2"><button class="btn sm${tab === 'board' ? ' on' : ''}" data-tab="board">Дошка</button><button class="btn sm${tab === 'feed' ? ' on' : ''}" data-tab="feed">Стрічка</button></div>${board.length ? `<button class="btn" data-csv title="Вивантажити в Excel" aria-label="Вивантажити в Excel">${UI.icon('save')}</button>` : ''}<button class="btn pri" data-newfolder>${UI.icon('plus')}${esc(kindOf(c.folder).add)}</button>` : ''}</div>
       ${discordBar(c, feed.missing)}
       ${c.write.length ? `<div class="compose">${c.write.map((k) => `<button class="btn sm" data-new="${esc(k)}">${UI.icon('plus')}${esc(typeTitle(k))}</button>`).join('')}</div>` : ''}
       <div data-body></div>`;
+    if (c.folder) UI.wireCsv(root, 'folders', c.folder);
     const body = $('[data-body]', root);
     const from = ['channel', { key }];
     const drawFeed = (items, title) => {

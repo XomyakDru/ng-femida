@@ -288,7 +288,9 @@ class Docs {
     const out = [];
     for (const [label, all] of series) {
       const nums = all.sort((a, b) => a - b);
-      const have = [...new Set(nums)];
+      // Номер, який уже тримає справа без свого кейс-файлу, — не пропуск
+      const held = this.folders.list().filter((x) => x.no && this.folders.label(x) === label).map((x) => this.countOf(label, x.no)).filter((n) => n !== null && n > nums[0] && n < nums.at(-1));
+      const have = [...new Set([...nums, ...held])].sort((a, b) => a - b);
       const dups = [...new Set(nums.filter((n, i) => n === nums[i - 1]))];
       // Пропуски — між найменшим і найбільшим номером: свій початок нумерації пропуском не є
       const holes = have.slice(1).map((n, i) => [have[i] + 1, n - 1]).filter(([a, b]) => a <= b);
@@ -319,6 +321,7 @@ class Docs {
     const key = label && this.counterKey(label);
     const n = label && this.countOf(label, no);
     if (n && n > (this.store.data.counters[key] ?? 0)) this.store.data.counters[key] = n;
+    this.folders.renumbered(doc, old);
     const act = doc.annul && this.store.get('docs', doc.annul.docId);
     if (act) {
       const swap = (s) => String(s).split(`документ ${old} `).join(`документ ${no} `);
@@ -551,8 +554,8 @@ class Docs {
     const doc = this.get(id);
     const label = doc.side === this.side ? doc.label : null;
     const n = label && this.countOf(label, doc.regNo);
-    // Видалено останній номер — він знову вільний
-    if (n && this.store.data.counters[this.counterKey(label)] === n) this.store.data.counters[this.counterKey(label)] = n - 1;
+    // Видалено останній номер — він знову вільний, якщо його не тримає справа
+    if (n && !this.folders.list().some((x) => x.no === doc.regNo) && this.store.data.counters[this.counterKey(label)] === n) this.store.data.counters[this.counterKey(label)] = n - 1;
     for (const c of [...this.store.list('cases'), ...this.store.list('pcases'), ...this.store.list('folders')]) c.docs = (c.docs ?? []).filter((x) => x !== id);
     this.store.remove('docs', id);
     this.store.save();

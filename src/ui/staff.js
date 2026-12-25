@@ -6,12 +6,12 @@
   const ABOUT = 'Хто прийнятий, призначений, має догани, відсторонений чи звільнений — за вашим журналом і внесеними документами колег.';
 
   /** Таблиця в папку з документами; кнопка «Показати» відкриває її в провіднику. */
-  UI.exportCsv = (what, btn) => UI.busy(btn, async () => {
-    const r = await UI.call('exportCsv', { what });
+  UI.exportCsv = (what, btn, kind = '') => UI.busy(btn, async () => {
+    const r = await UI.call('exportCsv', { what, kind });
     if (r) UI.toast(`Вивантажено рядків: ${r.count}. Файл збережено, його можна відкрити в Excel.`, { file: r.file });
   });
   UI.csvButton = () => `<button class="btn" data-csv>${UI.icon('save')}Вивантажити в Excel</button>`;
-  UI.wireCsv = (root, what) => { const b = $('[data-csv]', root); if (b) b.onclick = () => UI.exportCsv(what, b); };
+  UI.wireCsv = (root, what, kind) => { const b = $('[data-csv]', root); if (b) b.onclick = () => UI.exportCsv(what, b, kind); };
 
   const chips = (r) => [
     r.state === 'dismissed' ? '<span class="chip bad">звільнено</span>' : r.state === 'serving' ? '<span class="chip ok">на службі</span>' : '',

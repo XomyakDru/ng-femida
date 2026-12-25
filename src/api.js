@@ -24,7 +24,7 @@ const { Scheduler } = require('./scheduler');
 const { Mirror } = require('./mirror');
 const { channelsOf, channelOf } = require('./engine/channels');
 const { KINDS: FOLDERS, kindsOf } = require('./engine/folders');
-const { docCard, folderCard } = require('./engine/card');
+const { docCard, folderCard, authorOf } = require('./engine/card');
 const { publicFields } = require('./engine/fields');
 const { discordClientId, libraryUrl } = require('../package.json');
 
@@ -249,6 +249,19 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
         ]),
       };
     },
+  };
+
+  TABLES.folders = ({ kind }) => {
+    const def = FOLDERS[kind];
+    must(def, 'Невідома таблиця.');
+    const own = def.fields.filter((f) => !['title', 'note', 'due'].includes(f.k));
+    const text = (f, v) => (!v ? '' : f.type === 'citizen' ? [v.name, v.passport].filter(Boolean).join(', ') : f.type === 'datetime' ? when(v) : String(v));
+    return {
+      name: def.many, head: ['Номер', 'Назва', 'Стан', ...own.map((f) => f.label), 'Строк', 'Документи'],
+      rows: sideRows('folders').filter((x) => x.kind === kind).sort((a, b) => b.createdAt - a.createdAt).map((x) => [
+        x.no, x.title, def.stages.find(([k]) => k === x.stage)?.[1] ?? '', ...own.map((f) => text(f, x.f?.[f.k])), x.due ? when(x.due) : '', x.docs.map((id) => store.get('docs', id)?.regNo).filter(Boolean).join(', '),
+      ]),
+    };
   };
 
   // Файл переносу, що чекає на пароль
@@ -531,11 +544,11 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       must(p, 'Цієї людини в кадровому реєстрі немає.');
       return p;
     },
-    /** Таблиця для Excel у папку з документами: what = journal | registry | cases. */
-    async exportCsv({ what }) {
-      must(TABLES[what], 'Невідома таблиця.');
-      const { name, head, rows } = TABLES[what]();
-      const file = path.join(await exportDir(), fileName(`${name} — ${SIDES[settings().side]?.name ?? ''} ${day(now())}`) + '.csv');
+    /** Таблиця для Excel у папку з документами: what = journal | registry | cases | folders (kind — вид справ). */
+    async exportCsv({ what, kind }) {
+      must(Object.hasOwn(TABLES, what), 'Невідома таблиця.');
+      const { name, head, rows } = TABLES[what]({ kind });
+      const file = path.join(await exportDir(), fileName(`${name} — ${authorOf(settings().side).replace(/^ДВВ · /, '')} ${day(now())}`) + '.csv');
       try { await host.write(file, toCsv(head, rows)); } catch (e) {
         if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) fail('Файл відкритий в іншій програмі. Закрийте його в Excel і спробуйте ще раз.');
         throw e;

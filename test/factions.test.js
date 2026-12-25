@@ -135,6 +135,39 @@ test('справа: номер, документи, етапи, строк, пі
   assert.ok(docs.get(last) && !docs.get(last).folder);
 });
 
+test('номери справ і кейс-файлів: спільний рахунок без хибних пропусків і повторів', () => {
+  const { store, docs, folders, sign } = setup('npu_vkr', 'npu_uhead');
+  const add = (title) => folders.save({ kind: 'case', title });
+  const [a, b, c] = [add('А'), add('Б'), add('В')];
+  sign('kf', null, { folder: a.id });
+  const doc = sign('kf', null, { folder: c.id });
+  assert.deepEqual([doc.regNo, docs.numberingIssues()], ['КФ-ВКР-003', []], 'номер 002 тримає справа «Б»');
+  // Кейс-файл видалено — номер лишається за справою; прибрано й справу — він вільний
+  docs.remove(doc.id);
+  assert.equal(add('Г').no, 'КФ-ВКР-004');
+  folders.remove(store.list('folders').at(-1).id);
+  folders.remove(c.id);
+  assert.equal(add('Ґ').no, 'КФ-ВКР-003');
+  docs.renumber(sign('kf', null, { folder: b.id }).id, 'КФ-ВКР-020');
+  assert.equal(b.no, 'КФ-ВКР-020');
+  const p = setup('emd_shmd', 'emd_para');
+  assert.equal(p.folders.save({ kind: 'patient', person: petro }).no, 'ПЦ-ШМД-001');
+  p.folders.remove(p.store.list('folders')[0].id);
+  assert.equal(p.folders.save({ kind: 'patient', person: petro }).no, 'ПЦ-ШМД-001');
+});
+
+test('ДВВ: місце публікації може надсилати саме — карткою, без каналів відділу', async () => {
+  const x = mirrored('gov', 'kau', {});
+  const id = x.targets.save({ kind: 'webhook', name: 'накази', auto: true, channel: 'cases', url: x.d.plain }).id;
+  assert.deepEqual([x.targets.get(id).channel, x.targets.get(id).auto], ['', true], 'каналів відділу в ДВВ немає');
+  x.sign('hr_hire', { person: petro, to: 'trainee' });
+  await x.flush();
+  const [m] = x.d.messages.values();
+  assert.equal(m.payload.username, 'ДВВ · Уряд');
+  assert.equal(m.payload.avatar_url, undefined);
+  assert.match(m.payload.embeds[0].title, /№ РОЗ-001$/);
+});
+
 test('строки справ: 7 днів у ДБР і продовження, 60 хвилин затримання, службова перевірка', () => {
   const a = setup('dbr_su', 'dbr_uhead');
   const c = a.folders.save({ kind: 'case', title: 'Хабар' });

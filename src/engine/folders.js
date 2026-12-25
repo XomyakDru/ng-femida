@@ -144,6 +144,21 @@ class Folders {
     return `${this.prefix(side, kind)}-${String(n).padStart(3, '0')}`;
   }
 
+  /** Індекс документів, з якими справа ділить рахунок («КФ»), або порожньо. */
+  label(row) { return KINDS[row.kind]?.main ? KINDS[row.kind].pre : ''; }
+  /** Кейс-файл перейменовано — справа має той самий номер. */
+  renumbered(doc, old) {
+    const row = doc.folder && this.store.get('folders', doc.folder);
+    if (row && KINDS[row.kind].main === doc.type && row.no === old) { row.no = doc.regNo; this.note(row, `Новий номер: ${doc.regNo}`); }
+  }
+  /** Прибрано справу з останнім номером — він знову вільний, якщо його не має документ. */
+  freeNo(row) {
+    const label = this.label(row);
+    const key = label ? this.docs.counterKey(label) : this.counter(row.side, row.kind);
+    const n = label ? this.docs.countOf(label, row.no) : Number(row.no.match(/-(\d+)$/)?.[1]);
+    if (n && this.store.data.counters[key] === n && !this.store.list('docs').some((d) => d.side === row.side && d.regNo === row.no)) this.store.data.counters[key] = n - 1;
+  }
+
   // ---------- картка ----------
   save({ id, kind, stage, no, ...input }) {
     const side = this.docs.side;
@@ -190,6 +205,7 @@ class Folders {
     const row = this.get(id);
     for (const d of row.docs) { const doc = this.store.get('docs', d); if (doc?.folder === id) delete doc.folder; }
     this.store.remove('folders', id);
+    this.freeNo(row);
     this.store.save();
   }
   /** Покласти в справу вже підписаний документ (null — забрати з неї). */

@@ -380,7 +380,7 @@ details.more > div { padding: 0 15px 2px; }
 .embed > b { display: block; margin-top: 3px; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .embed .why { margin-top: 6px; color: var(--bad); font-size: 13px; }
 .embed.gone > b { text-decoration: line-through; opacity: 0.7; }
-.embed .rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 18px; margin-top: 11px; }
+.embed .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 9px 18px; margin-top: 11px; }
 .embed .rows > div { grid-column: 1 / -1; min-width: 0; }
 .embed .rows > .short { grid-column: auto; }
 .embed .rows small { display: block; color: var(--ink-3); font-size: 11.5px; font-weight: 600; }

@@ -74,6 +74,8 @@ jobs:
           $img.Dispose()
           if ((Get-Item "$out/sheet.pdf").Length -lt 10000) { throw "PDF замалий" }
           Copy-Item "$out/*" -Destination "src-tauri/target/release/bundle/nsis/"
+      - name: Емблема на бланку фракції
+        run: node test/ink.mjs "$RUNNER_TEMP/selftest/faction-1.png"
       # Перехід з 1.x: ставимо останній випуск на Electron, потім нову збірку — стара має зникнути сама
       - name: Перехід з 1.3.0
         shell: pwsh
@@ -149,6 +151,8 @@ jobs:
           [ "$size" = "1588 2246 " ] || { echo "::error::Аркуш не того розміру"; exit 1; }
           [ "$(stat -f%z "$out/sheet.pdf")" -gt 10000 ] || { echo "::error::PDF замалий"; exit 1; }
           cp "$out"/* src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+      - name: Емблема на бланку фракції
+        run: node test/ink.mjs "$RUNNER_TEMP/selftest/faction-1.png"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ng-femida-macos

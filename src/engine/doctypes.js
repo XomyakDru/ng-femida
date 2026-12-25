@@ -1,10 +1,13 @@
 // Каталог документів за законодавством штату NG: суд, прокуратура, службові; урядові — government.js, кадрові — personnel.js.
 // Тексти, реквізити й перевірки перенесені з Державного порталу без змін.
 const { F } = require('./fields');
-const { MINISTERS, posTitle, posTitleGen } = require('./positions');
+const { MINISTERS, sidesOf, posTitle, posTitleGen } = require('./positions');
 const { L, GENITIVE, DECREE, lines, numbered, points, ogpText, who } = require('./text');
 const { GOVERNMENT, actBody } = require('./government');
 const { PERSONNEL } = require('./personnel');
+const { STAFF_DOCS } = require('./faction-staff');
+const { CASE_DOCS } = require('./faction-case');
+const { SPECIAL_DOCS } = require('./faction-special');
 const { H, D, money, when, day, fail, must, now } = require('./util');
 
 const PROS = ['gp', 'gp_dep', 'pros_sr', 'pros'];
@@ -626,7 +629,7 @@ const TYPES = [
 
   {
     key: 'raport', index: 'СЛ', group: 'service', title: 'Рапорт / доповідна записка',
-    law: 'ст. 38 Закону про державні документи (службові рапорти, доповідні записки)', issuers: 'any', restricted: true,
+    law: 'ст. 38 Закону про державні документи (службові рапорти, доповідні записки)', issuers: 'any', sides: sidesOf('dvv'), restricted: true,
     heading: (f) => [f.kind === 'note' ? 'ДОПОВІДНА ЗАПИСКА' : 'РАПОРТ'],
     fields: [
       F.sel('kind', 'Вид', [['raport', 'Рапорт'], ['note', 'Доповідна записка'], ['handover', 'Рапорт про передачу затриманого (УДО)']], { req: true }),
@@ -653,7 +656,7 @@ const TYPES = [
   {
     key: 'act', index: 'НАК', indexOf: (f) => f.act, groupOf: (f) => ({ ПОСТ: 'prosecution', СУД: 'court' }[f.act] ?? 'executive'), group: 'executive', title: 'Акт про анулювання', hidden: true, issuers: 'system',
     law: 'ст. 60 Закону про державні документи',
-    heading: (f, a) => ({ УКЗ: DECREE, РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], ПОСТ: ['ПОСТАНОВА', 'прокурора'], СУД: ['РІШЕННЯ', 'ІМЕНЕМ ШТАТУ NG'] }[f.act] ?? ['НАКАЗ']),
+    heading: (f, a) => ({ УКЗ: DECREE, РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], ПОСТ: ['ПОСТАНОВА', 'прокурора'], СУД: ['РІШЕННЯ', 'ІМЕНЕМ ШТАТУ NG'], СЛ: ['РІШЕННЯ'] }[f.act] ?? ['НАКАЗ']),
     fields: [],
     titleOf: (f) => f.title,
     body: (f, a) => actBody(f.act, f.preamble, f.points, a),
@@ -692,7 +695,13 @@ TYPES.push({
   body: (f) => ogpText(f.text),
 });
 
+// Документи інших фракцій: кожен вид знає свої підрозділи (sides) і посади (issuers), з видами ДВВ вони не перетинаються
+TYPES.push(...CASE_DOCS, ...SPECIAL_DOCS, ...STAFF_DOCS);
+
 const BY_KEY = Object.fromEntries(TYPES.map((t) => [t.key, t]));
-const GROUPS = { prosecution: 'Прокуратура', court: 'Суд', executive: 'Укази, розпорядження, накази', cabinet: 'Кабінет Міністрів', hr: 'Кадрові акти', registry: 'Реєстри та майно', service: 'Службові документи', free: 'Чистий бланк' };
+const GROUPS = {
+  f_case: 'Процесуальні документи', f_med: 'Медичні документи', f_media: 'Ефір і матеріали', f_guard: 'Режим і нагляд', f_army: 'Військова служба', f_inner: 'Внутрішня безпека', f_school: 'Навчання та іспити', f_orders: 'Накази та листи', f_staff: 'Кадрові акти', f_service: 'Рапорти й звіти',
+  prosecution: 'Прокуратура', court: 'Суд', executive: 'Укази, розпорядження, накази', cabinet: 'Кабінет Міністрів', hr: 'Кадрові акти', registry: 'Реєстри та майно', service: 'Службові документи', free: 'Чистий бланк',
+};
 
 module.exports = { TYPES, BY_KEY, GROUPS, courtName, ORGS, PROS, JUDGES };

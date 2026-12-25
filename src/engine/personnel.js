@@ -13,7 +13,8 @@ const GROUNDS = ['За власним бажанням', 'Накопичення
 const post = (v) => { const [position, ministry] = String(v ?? '').split(':'); return { position, ministry: ministry ?? null }; };
 const postName = (v) => { const p = post(v); return p.position ? posTitle(p.position, p) : GAP; };
 const postGen = (v) => { const p = post(v); return p.position ? posTitleGen(p.position, p) : GAP; };
-const POSTS = Object.keys(POS).flatMap((k) => (k === 'dep_min' ? Object.keys(MINISTRIES).map((m) => `${k}:${m}`) : [k]));
+// Лише посади ДВВ: в інших фракцій свої кадрові акти (faction-docs.js)
+const POSTS = Object.keys(POS).filter((k) => !POS[k].faction).flatMap((k) => (k === 'dep_min' ? Object.keys(MINISTRIES).map((m) => `${k}:${m}`) : [k]));
 const postOptions = (keys) => keys.map((v) => [v, postName(v)]);
 const isLawyer = (position) => POS[position]?.dept === 'ka' && position !== 'ka_head';
 

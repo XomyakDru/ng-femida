@@ -24,7 +24,7 @@ const directive = (f, a) => ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos]
 /** Текст розпорядчого акта за рішенням: преамбула й пункти за видом акта. */
 const actBody = (act, preamble, list, a) => (act === 'НАК'
   ? [order(a, preamble), ...numbered(list)]
-  : [`${a.signerTitle} ${a.signerName}, ${preamble}`, { УКЗ: 'ПОСТАНОВЛЯЮ:', ПОСТ: 'ПОСТАНОВИВ:', СУД: 'ВИРІШИВ:' }[act] ?? 'ЗОБОВ’ЯЗУЮ:', ...numbered(list)]);
+  : [`${a.signerTitle} ${a.signerName}, ${preamble}`, { УКЗ: 'ПОСТАНОВЛЯЮ:', ПОСТ: 'ПОСТАНОВИВ:', СУД: 'ВИРІШИВ:', СЛ: 'ВИРІШУЮ:' }[act] ?? 'ЗОБОВ’ЯЗУЮ:', ...numbered(list)]);
 
 // ───────── укази ─────────
 const decree = (def) => ({ index: 'УКЗ', group: 'executive', issuers: ['pm'], heading: () => DECREE, ...def });

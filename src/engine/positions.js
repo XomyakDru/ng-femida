@@ -1,4 +1,7 @@
-// Посади штату: назви у називному та родовому відмінках, підрозділи для шапки й печатки
+// Посади штату: назви у називному та родовому відмінках, підрозділи для шапки й печатки.
+// Тут — ДВВ; посади й підрозділи інших фракцій описано у factions.js і додаються внизу
+const { FACTIONS, FACTION_POS, FACTION_SIDES } = require('./factions');
+
 const P = (title, dept, level) => ({ title, dept, level });
 const POS = {
   pm: P("Прем'єр-міністр штату NG", 'km', 100),
@@ -95,7 +98,6 @@ const APPOINT = {
 const POWERS = {
   blacklist: 'Внесення / виключення з Реєстру обмеженого доступу (Чорного списку)',
   companies: 'Державна реєстрація організацій',
-  unmarked: 'Ведення Реєстру спеціалізованого немаркованого транспорту',
   expertise: 'Нормативно-правові висновки щодо проєктів урядових рішень',
   dvk: 'Розгляд скарг на посадових осіб ДВК',
   supply: 'Оперативне погодження заявок на постачання',
@@ -105,7 +107,7 @@ const POWERS = {
 };
 const DELEGABLE = {
   min_mo: { to: ['kau', 'vpm'], powers: ['supply', 'warehouse', 'guard', 'passes'], law: 'ст. 14 Закону про ДВВ' },
-  min_mju: { to: ['dep_min', 'kau'], powers: ['companies', 'unmarked', 'blacklist', 'expertise', 'dvk'], law: 'ст. 16 Закону про ДВВ' },
+  min_mju: { to: ['dep_min', 'kau'], powers: ['companies', 'blacklist', 'expertise', 'dvk'], law: 'ст. 16 Закону про ДВВ' },
 };
 
 const VIOLATIONS = [
@@ -138,12 +140,17 @@ const SIGNATURE_ORG = {
 
 // Органи, від імені яких працюють у застосунку; у кожного свій профіль, журнал і нумерація
 const SIDES = {
-  gov: { name: 'Уряд', full: 'Кабінет Міністрів та Апарат Уряду', about: 'Укази, розпорядження, накази міністрів, постанови Кабміну, закони, кадрові акти', positions: ['pm', 'vpm', 'kau', ...MINISTERS, 'dep_min', 'npu_head', 'sec_officer', 'instructor', 'trainee'] },
-  court: { name: 'Суд', full: 'Суд штату NG', about: 'Ухвали, вироки, рішення, ордери, реабілітація, кадрові розпорядження', positions: ['judge', 'judge_appeal', 'court_sec'] },
-  ogp: { name: 'Прокуратура', full: 'Офіс Генерального прокурора', about: 'Постанови, обвинувальні акти, приписи, запити, перевірки, накази', positions: ['pros', 'pros_sr', 'gp_dep', 'gp', 'trainee_pros'] },
-  ka: { name: 'Колегія Адвокатів', full: 'Державна Колегія Адвокатів', about: 'Розпорядження Голови, призначення, стягнення, рапорти', positions: ['ka_head', 'ka_dep', 'lawyer_sr', 'lawyer', 'trainee_ka'] },
-  udo: { name: 'Держохорона', full: 'Управління державної охорони', about: 'Накази Керівника, кадрові акти, рапорти, передача затриманих', positions: ['udo_head', 'udo_dep', 'udo_off_sr', 'udo_off', 'udo_agent_sr', 'udo_agent'] },
+  gov: { name: 'Уряд', faction: 'dvv', full: 'Кабінет Міністрів та Апарат Уряду', about: 'Укази, розпорядження, накази міністрів, постанови Кабміну, закони, кадрові акти', positions: ['pm', 'vpm', 'kau', ...MINISTERS, 'dep_min', 'npu_head', 'sec_officer', 'instructor', 'trainee'] },
+  court: { name: 'Суд', faction: 'dvv', full: 'Суд штату NG', about: 'Ухвали, вироки, рішення, ордери, реабілітація, кадрові розпорядження', positions: ['judge', 'judge_appeal', 'court_sec'] },
+  ogp: { name: 'Прокуратура', faction: 'dvv', full: 'Офіс Генерального прокурора', about: 'Постанови, обвинувальні акти, приписи, запити, перевірки, накази', positions: ['pros', 'pros_sr', 'gp_dep', 'gp', 'trainee_pros'] },
+  ka: { name: 'Колегія Адвокатів', faction: 'dvv', full: 'Державна Колегія Адвокатів', about: 'Розпорядження Голови, призначення, стягнення, рапорти', positions: ['ka_head', 'ka_dep', 'lawyer_sr', 'lawyer', 'trainee_ka'] },
+  udo: { name: 'Держохорона', faction: 'dvv', full: 'Управління державної охорони', about: 'Накази Керівника, кадрові акти, рапорти, передача затриманих', positions: ['udo_head', 'udo_dep', 'udo_off_sr', 'udo_off', 'udo_agent_sr', 'udo_agent'] },
 };
+
+Object.assign(POS, FACTION_POS);
+Object.assign(SIDES, FACTION_SIDES);
+/** Органи й підрозділи фракції. */
+const sidesOf = (faction) => Object.keys(SIDES).filter((k) => SIDES[k].faction === faction);
 
 /** Чиї повноваження має людина: Віцепрем’єр — і Прем’єр-міністра, заступник міністра — і свого міністра. */
 const effective = (me) => new Set([me?.position, ...(me?.position === 'vpm' ? ['pm'] : []), ...(me?.position === 'dep_min' && MINISTRIES[me.ministry] ? [MINISTRIES[me.ministry].minister] : [])].filter(Boolean));
@@ -152,6 +159,8 @@ const posTitle = (key, person) => {
   if (!key) return 'Громадянин';
   if (key === 'other') return person?.title || 'Громадянин';
   if (key === 'dep_min' && person?.ministry) return `Заступник Міністра (${MINISTRIES[person.ministry]?.nick ?? ''})`;
+  // Керівник підрозділу — разом із підрозділом: «Начальник ВКР»
+  if (POS[key]?.of && SIDES[person?.side]?.mark) return `${POS[key].of} ${SIDES[person.side].gen}`;
   return POS[key]?.title ?? key;
 };
 // Те саме в родовому відмінку: «з посади Міністра фінансів»
@@ -162,4 +171,4 @@ const posTitleGen = (key, person) => {
   return POS[key]?.gen ?? POS[key]?.title ?? key;
 };
 
-module.exports = { POS, MINISTRIES, MINISTERS, CABINET, APPOINT, POWERS, DELEGABLE, VIOLATIONS, REPRIMANDS, SIGNATURE_ORG, SIDES, effective, posTitle, posTitleGen };
+module.exports = { POS, MINISTRIES, MINISTERS, CABINET, APPOINT, POWERS, DELEGABLE, VIOLATIONS, REPRIMANDS, SIGNATURE_ORG, SIDES, FACTIONS, sidesOf, effective, posTitle, posTitleGen };

@@ -7,9 +7,10 @@ const crypto = require('crypto');
 const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
 const { SIDES, MINISTRIES } = require('./positions');
+const { KINDS } = require('./folders');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -66,6 +67,11 @@ function revive(raw) {
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
   out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
+  // Справи підрозділів фракцій: лише відомі види й етапи; позначки Discord — номери повідомлення й гілки
+  const snow = (v) => (/^\d{15,22}$/.test(v ?? '') ? v : '');
+  const mail = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(([k, x]) => ID.test(k) && isObject(x) && snow(x.msg)).map(([k, x]) => [k, { msg: x.msg, thread: snow(x.thread) }]));
+  out.folders = out.folders.filter((x) => SIDES[x.side] && Object.hasOwn(KINDS, String(x.kind)) && KINDS[x.kind].stages.some(([k]) => k === x.stage) && typeof x.no === 'string')
+    .map((x) => ({ ...x, title: typeof x.title === 'string' ? x.title : '', f: isObject(x.f) ? x.f : {}, due: Number.isFinite(x.due) ? x.due : null, sent: mail(x.sent), docs: Array.isArray(x.docs) ? x.docs.filter((d) => typeof d === 'string' && ID.test(d)) : [], log: Array.isArray(x.log) ? x.log.filter((l) => isObject(l) && Number.isFinite(l.at) && typeof l.text === 'string').slice(-200) : [] }));
   // Документи інших посадових осіб: лише записи з органом, подією, ім’ям і датою
   out.outside = out.outside.filter((o) => Object.hasOwn(SIDES, o.side ?? '') && typeof o.kind === 'string' && typeof o.name === 'string' && o.name && Number.isFinite(o.date));
   out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
@@ -81,6 +87,11 @@ function revive(raw) {
   };
   return out;
 }
+
+/** Підрозділів багато, а людина працює в одному-двох: порожні профілі у файл не пишуться, revive() відновлює їх сам. */
+const compact = ({ profiles: all, cast: others, ...settings }) => ({
+  ...settings, profiles: Object.fromEntries(Object.entries(all).filter(([, p]) => p.name || p.passport || p.signature || p.seal)), cast: Object.fromEntries(Object.entries(others).filter(([, list]) => list.length)),
+});
 
 /** Записати файл повністю або ніяк: тимчасовий файл, fsync, перейменування. */
 function writeAtomic(file, buf) {
@@ -163,7 +174,7 @@ class Store {
     const tmp = `${this.file}.tmp`;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const fd = fs.openSync(tmp, 'w');
-    try { fs.writeFileSync(fd, JSON.stringify({ ...this.data, assets })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.writeFileSync(fd, JSON.stringify({ ...this.data, settings: compact(this.data.settings), assets })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     // Після відновлення з .bak основний файл пошкоджений — справну копію ним не затираємо
     if (!this.restored && fs.existsSync(this.file)) fs.copyFileSync(this.file, `${this.file}.bak`);
     fs.renameSync(tmp, this.file);

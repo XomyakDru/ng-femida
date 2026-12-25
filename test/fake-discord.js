@@ -9,7 +9,7 @@ function fakeDiscord() {
   const d = {
     forum: `https://discord.com/api/webhooks/${FORUM}/${token}`, plain: `https://discord.com/api/webhooks/${PLAIN}/${token}`,
     // Повідомлення: { id, thread, payload, files }; гілки: id → назва; log — що й у якому порядку просили
-    messages: new Map(), threads: new Map(), log: [], offline: false, dead: false, slow: false,
+    messages: new Map(), threads: new Map(), log: [], offline: false, dead: false, slow: false, asleep: new Set(),
   };
   const answer = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   const bad = (status, code, message = '') => answer(status, { code, message });
@@ -28,6 +28,8 @@ function fakeDiscord() {
     if (init.method === 'POST') {
       if (hook === FORUM && !threadId && !payload.thread_name) return bad(400, 220001);
       if (hook === PLAIN && payload.thread_name) return bad(400, 220003);
+      // Повідомлення в гілку повертає її з архіву
+      d.asleep.delete(threadId);
       const msg = id();
       const thread = threadId || (hook === FORUM ? msg : '');
       if (hook === FORUM && !threadId) d.threads.set(thread, payload.thread_name);
@@ -36,6 +38,7 @@ function fakeDiscord() {
     }
     const m = d.messages.get(message);
     if (!m || m.thread !== threadId) return bad(404, 10008, 'Unknown Message');
+    if (d.asleep.has(threadId)) return bad(400, 50083, 'Thread is archived');
     if (init.method === 'DELETE') { d.messages.delete(message); return answer(204); }
     Object.assign(m, { payload: { ...m.payload, ...payload }, files: payload.attachments ? files : m.files, edits: (m.edits ?? 0) + 1 });
     return answer(200, { id: message });

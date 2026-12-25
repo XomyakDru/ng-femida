@@ -113,11 +113,19 @@
   };
 
   // ───────── документ ─────────
+  const mailText = (m) => ({ wait: m.error ? 'чекає на зв’язок' : 'надсилається', sent: 'надіслано', failed: `<span class="warntext">не надіслано: ${esc(m.error)}</span>` }[m.state] ?? '—');
+  /** Повідомлення дійшло до Discord (чи ні) — рядок на відкритій сторінці документа змінюється сам. */
+  UI.mailRow = async (root, { id }) => {
+    const row = $('[data-mail]', root);
+    if (!row) return;
+    const r = await UI.ask('view', { id });
+    if (r.ok) row.innerHTML = mailText(r.value.mail);
+  };
   Pages.doc = async (root, { id, from = null }) => {
     const d = await UI.call('view', { id });
     if (!d) { UI.go('journal'); return; }
     root.innerHTML = `<div class="doc"><section class="card pane desk"><div class="sheetbar hidden"><div class="grow" data-bar></div><button class="btn pri sm" data-ready>Готово</button></div><div class="scroll" data-desk></div></section><section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="${from ? 'Назад' : 'До журналу'}" aria-label="${from ? 'Назад' : 'До журналу'}">${UI.icon('back')}</button><h2>${esc(d.regNo)}</h2>${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : '<span class="chip ok">підписано</span>'}</div>
-      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.channel ? `<dt>Канал</dt><dd><button class="link" data-chan># ${esc(d.channel.name)}</button></dd>` : ''}${d.folder ? `<dt>Справа</dt><dd><button class="link" data-folder>${esc(d.folder.no)}</button> ${esc(d.folder.title)}</dd>` : ''}${d.mail.state === 'wait' || d.mail.state === 'failed' ? `<dt>Discord</dt><dd>${d.mail.state === 'wait' ? 'надсилається' : `<span class="warntext">не надіслано: ${esc(d.mail.error)}</span>`}</dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
+      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.channel ? `<dt>Канал</dt><dd><button class="link" data-chan># ${esc(d.channel.name)}</button></dd>` : ''}${d.folder ? `<dt>Справа</dt><dd><button class="link" data-folder>${esc(d.folder.no)}</button> ${esc(d.folder.title)}</dd>` : ''}${['wait', 'failed'].includes(d.mail.state) ? `<dt>Discord</dt><dd data-mail>${mailText(d.mail)}</dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
       <div class="acts">${d.channel?.live && d.mail.state === 'none' && d.status === 'published' ? `<button class="btn pri" data-a="mirror">${UI.icon('send')}Надіслати в # ${esc(d.channel.name)}</button>` : ''}<button class="btn${d.channel?.live ? '' : ' pri'}" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
         <button class="btn" data-a="text">${UI.icon('text')}Копіювати текст</button><button class="btn" data-a="print">${UI.icon('print')}Друк</button><button class="btn" data-a="folder">${UI.icon('folder')}Папка з документами</button>
         ${d.due && d.status === 'published' ? `<button class="btn" data-a="done">${UI.icon('check')}${d.done ? 'Повернути на контроль' : 'Позначити виконаним'}</button>` : ''}
@@ -157,7 +165,7 @@
       mirror: async () => { if ((await UI.call('mirrorDoc', { id })) !== undefined) { UI.toast('Надсилаю в Discord.'); UI.redraw(); } },
       no: async () => {
         const yes = await UI.modal({
-          title: `Змінити номер ${d.regNo}`, html: `<label class="f"><span class="l">Реєстраційний номер</span><input name="regNo" maxlength="40" value="${esc(d.regNo)}"><span class="h">Уже збережені файли й надіслані повідомлення не зміняться.</span></label>`,
+          title: `Змінити номер ${d.regNo}`, html: `<label class="f"><span class="l">Реєстраційний номер</span><input name="regNo" maxlength="40" value="${esc(d.regNo)}"><span class="h">${d.sent?.some((x) => x.msg) ? 'Картка в каналі Discord оновиться сама, а вже збережені файли — ні.' : 'Уже збережені файли й надіслані повідомлення не зміняться.'}</span></label>`,
           onOk: async (b) => {
             const send = (force) => UI.ask('renumber', { id, regNo: $('input', b).value, force });
             let r = await send(false);

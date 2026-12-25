@@ -72,7 +72,8 @@ function revive(raw) {
     threads: Object.fromEntries(Object.entries(isObject(t.threads) ? t.threads : {}).filter(([k, v]) => ID.test(k) && snow(v))),
   }));
   // Черга дублювання в Discord: незавершене під час закриття людина перевіряє сама
-  out.outbox = out.outbox.filter((x) => typeof x.target === 'string' && (typeof x.doc === 'string' || typeof x.folder === 'string') && Number.isFinite(x.at) && ['wait', 'sending', 'failed'].includes(x.state));
+  out.outbox = out.outbox.filter((x) => typeof x.target === 'string' && (typeof x.doc === 'string' || typeof x.folder === 'string' || (isObject(x.wipe) && snow(x.wipe.msg))) && Number.isFinite(x.at) && ['wait', 'sending', 'failed'].includes(x.state))
+    .map((x) => (x.wipe ? { ...x, wipe: { msg: snow(x.wipe.msg), thread: snow(x.wipe.thread) }, no: typeof x.no === 'string' ? x.no : '' } : x));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
   // Справи підрозділів фракцій: лише відомі види й етапи; позначки Discord — номери повідомлення й гілки
   const mail = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(([k, x]) => ID.test(k) && isObject(x) && snow(x.msg)).map(([k, x]) => [k, { msg: x.msg, thread: snow(x.thread) }]));

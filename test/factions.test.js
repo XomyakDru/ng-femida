@@ -333,8 +333,56 @@ test('анулювання й новий номер змінюють те сам
   assert.equal(x.d.messages.size, 1);
   assert.equal(x.m.sentTo(x.docs.get(doc.id), x.targets.get(x.ids.orders)), null);
   // Видалення з журналу прибирає й повідомлення
-  await x.m.erase(act.sent);
+  x.d.offline = true;
+  x.m.erase(act.sent, act.regNo);
+  await x.flush();
+  assert.deepEqual([x.d.messages.size, x.m.list('npu_vkr')[0].no], [1, act.regNo], 'без інтернету видалення чекає');
+  x.d.offline = false;
+  await x.flush(60e3);
   assert.equal(x.d.messages.size, 0);
+  assert.deepEqual(x.store.list('outbox'), []);
+});
+
+test('гілка в архіві: повідомлення однаково оновлюється й видаляється, зайвого не лишається', async () => {
+  const x = mirrored('npu_vkr', 'npu_uhead', { cases: ['forum'] });
+  const doc = x.sign('kf');
+  await x.flush();
+  const c = x.store.get('folders', doc.folder);
+  const { thread, msg } = c.sent[x.ids.cases];
+  x.d.asleep.add(thread);
+  x.folders.setStage(c.id, 'done');
+  x.m.folder(c);
+  await x.flush();
+  assert.equal(x.d.messages.get(msg).payload.embeds[0].fields[0].value, 'Закрито');
+  assert.equal(x.d.messages.size, 2, 'допоміжне повідомлення прибрано');
+  x.d.asleep.add(thread);
+  x.m.erase(doc.sent, doc.regNo);
+  await x.flush();
+  assert.deepEqual([...x.d.messages.keys()], [msg]);
+  assert.equal(x.notes.length, 0);
+});
+
+test('адреса веде просто в гілку: усе йде туди, а зміни — у ті самі повідомлення', async () => {
+  const x = mirrored('npu_vkr', 'npu_uhead', {});
+  x.d.threads.set('123456789012345678', 'наша гілка');
+  const { id } = x.targets.save({ kind: 'webhook', channel: 'cases', auto: true, name: 'гілка', url: `${x.d.forum}?thread_id=123456789012345678` });
+  const doc = x.sign('kf');
+  await x.flush();
+  assert.equal(x.d.threads.size, 1);
+  assert.deepEqual([...x.d.messages.values()].map((m) => m.thread), ['123456789012345678']);
+  x.docs.renumber(doc.id, 'КФ-ВКР-007');
+  x.m.doc(x.docs.get(doc.id));
+  await x.flush();
+  const [m] = [...x.d.messages.values()];
+  assert.deepEqual([m.edits, /КФ-ВКР-007/.test(m.payload.embeds[0].title)], [1, true]);
+  // Та сама адреса ще раз — позначки лишаються, інша — документ можна надіслати знову
+  x.targets.save({ id, kind: 'webhook', channel: 'cases', auto: true, name: 'гілка', url: `${x.d.forum}?thread_id=123456789012345678` });
+  assert.equal(x.m.missing(id).docs.length, 0);
+  x.targets.save({ id, kind: 'webhook', channel: 'cases', auto: true, name: 'гілка', url: x.d.forum });
+  assert.deepEqual([x.m.missing(id).docs.length, x.m.missing(id).folders.length], [1, 1]);
+  assert.equal(x.m.fill(id), 2);
+  await x.flush();
+  assert.equal(x.d.threads.size, 2);
 });
 
 test('без інтернету черга чекає; видалений вебхук зупиняє її одним сповіщенням; «час вийшов» сам не повторюється', async () => {
@@ -394,5 +442,13 @@ test('гілку видалили в Discord — справа отримує н�
   x.sign('p_talk', null, { folder: c.id });
   await x.flush();
   assert.equal(x.d.threads.size, 1);
-  assert.ok(x.d.threads.has(c.sent[x.ids.cases].thread));
+  const { thread, msg } = c.sent[x.ids.cases];
+  assert.ok(x.d.threads.has(thread));
+  // Картка справи — окреме перше повідомлення: наступний етап не затирає документа
+  x.folders.setStage(c.id, 'court');
+  x.m.folder(c);
+  await x.flush();
+  assert.equal(x.d.messages.size, 2);
+  assert.equal(x.d.messages.get(msg).payload.embeds[0].fields[0].value, 'У суді');
+  assert.match([...x.d.messages.values()].find((m) => m.id !== msg).payload.embeds[0].title, /СЛ-ВКР-001/);
 });

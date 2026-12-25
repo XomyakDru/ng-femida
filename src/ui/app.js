@@ -89,7 +89,10 @@
 
   // Заплановане надіслано чи пропущено — список на сторінці оновлюється сам
   // …і повідомлення каналу дійшло до Discord чи ні
-  window.femida.on('jobs', () => { if (['publish', 'channel', 'folder'].includes(now[0]) && !$('.veil') && !UI.dragging) UI.redraw(); });
+  window.femida.on('jobs', () => {
+    if (now[0] === 'doc') UI.mailRow(root, now[1]);
+    else if (['publish', 'channel', 'folder'].includes(now[0]) && !$('.veil') && !UI.dragging) UI.redraw();
+  });
   // Прийшов новий пакет правил: назви й посилання в каталозі та налаштуваннях
   window.femida.on('rules', () => { if (['create', 'settings'].includes(now[0]) && !$('.veil')) UI.redraw(); });
   window.femida.on('open', (id) => { if (!$('.veil')) UI.go('doc', { id }); });

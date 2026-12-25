@@ -421,12 +421,12 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     },
     /** everywhere — прибрати й повідомлення в каналах, куди документ пішов сам. */
     removeDoc({ id, everywhere }) {
-      const sent = docs.get(id).sent ?? [];
+      const { sent = [], regNo } = docs.get(id);
       const folder = store.list('folders').find((f) => f.docs.includes(id));
       docs.remove(id);
       scheduler.forget('doc', id);
       mirror.forget('doc', id);
-      if (everywhere === true) mirror.erase(sent);
+      if (everywhere === true) mirror.erase(sent, regNo);
       if (folder) mirror.folder(folder);
     },
     saveLayout({ id, layout, stamps }) { docs.saveLayout(id, layout, stamps); mirror.doc(docs.get(id)); },

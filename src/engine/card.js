@@ -81,7 +81,7 @@ function toEmbed(card, image = '') {
   return {
     author: { name: card.author.slice(0, 200) }, title: `${card.gone ? '✖ ' : ''}${card.kind} № ${card.no}`.slice(0, 250), color: parseInt(card.color.slice(1), 16),
     description: [card.title && `**${plain(card.title)}**`, card.gone && plain(card.gone)].filter(Boolean).join('\n').slice(0, 1500) || undefined,
-    fields: card.rows.slice(0, 20).map((r) => ({ name: r.name.slice(0, 200), value: value(r), inline: Boolean(r.short) })),
+    fields: card.rows.filter((r) => r.at || String(r.value ?? '').trim()).slice(0, 20).map((r) => ({ name: r.name.slice(0, 200), value: value(r), inline: Boolean(r.short) })),
     footer: card.sign || card.code ? { text: [card.sign, card.code && `код ${card.code}`].filter(Boolean).join(' · ').slice(0, 1000) } : undefined,
     timestamp: new Date(card.at).toISOString(), image: image ? { url: `attachment://${image}` } : undefined,
   };

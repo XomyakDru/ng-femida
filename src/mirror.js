@@ -16,6 +16,8 @@ const DEAD = [10015, 50027];
 const EMBLEMS = 'https://raw.githubusercontent.com/XomyakDru/ng-femida/main/docs/emblems';
 const GONE = 10008;
 const NO_CHANNEL = 10003;
+// Тиху гілку Discord сам складає в архів: змінювати в ній повідомлення не можна, доки хтось не напише
+const ASLEEP = 50083;
 const NEEDS_THREAD = 220001;
 const NOT_FORUM = 220003;
 
@@ -49,7 +51,7 @@ class Mirror {
 
   // ---------- черга ----------
   push(what, target, delay = 0) {
-    const same = this.rows().find((r) => r.target === target && r.state === 'wait' && (what.doc ? r.doc === what.doc : r.folder === what.folder));
+    const same = !what.wipe && this.rows().find((r) => r.target === target && r.state === 'wait' && (what.doc ? r.doc === what.doc : what.folder && r.folder === what.folder));
     if (same) Object.assign(same, { at: Math.max(same.at, now() + delay), tries: 0 });
     else this.store.insert('outbox', { ...what, target, at: now() + delay, born: now(), tries: 0, state: 'wait', error: '' });
     this.store.save();
@@ -84,7 +86,7 @@ class Mirror {
   list(side) {
     return this.rows().filter((r) => this.store.get('targets', r.target)?.side === side).map((r) => {
       const x = r.doc ? this.store.get('docs', r.doc) : this.store.get('folders', r.folder);
-      return { id: r.id, doc: r.doc ?? '', folder: r.folder ?? '', target: r.target, no: x?.regNo ?? x?.no ?? '', state: r.state, error: r.error, at: r.at };
+      return { id: r.id, doc: r.doc ?? '', folder: r.folder ?? '', target: r.target, no: x?.regNo ?? x?.no ?? r.no ?? '', state: r.state, error: r.error, at: r.at };
     });
   }
   retry(id) {
@@ -126,11 +128,13 @@ class Mirror {
     const doc = row.doc ? this.store.get('docs', row.doc) : null;
     const folder = row.folder ? this.store.get('folders', row.folder) : null;
     const end = () => { this.store.remove('outbox', row.id); this.store.save(); };
-    if (!t || !(doc || folder)) { end(); return true; }
+    if (!t || !(doc || folder || row.wipe)) { end(); return true; }
     row.state = 'sending';
     this.store.save();
     try {
-      if (doc) await this.sendDoc(doc, t); else await this.sendFolder(folder, t);
+      if (row.wipe) await this.wipe(row.wipe, t);
+      else if (doc) await this.sendDoc(doc, t);
+      else await this.sendFolder(folder, t);
       end();
       return true;
     } catch (e) {
@@ -144,7 +148,7 @@ class Mirror {
       const bad = DEAD.includes(e.code) ? this.rows().filter((r) => r.target === t.id && r.state !== 'failed') : [row];
       for (const r of bad) Object.assign(r, { state: 'failed', error: text });
       this.store.save();
-      this.notify('Не надіслано в Discord', `${doc?.regNo ?? folder.no} · ${t.name}. ${text}`, doc?.id ?? '');
+      this.notify(row.wipe ? 'Не видалено в Discord' : 'Не надіслано в Discord', `${doc?.regNo ?? folder?.no ?? row.no} · ${t.name}. ${text}`, doc?.id ?? '');
       return true;
     }
   }
@@ -164,9 +168,22 @@ class Mirror {
       return sent;
     } catch (e) {
       if (e.code === NOT_FORUM && !threadId) { t.forum = false; return only ? null : this.sender.send(url, body); }
-      // Гілку видалили в Discord — нова
-      if (e.code === NO_CHANNEL && threadId && title) return Object.assign(await this.sender.send(url, { ...body, thread: title }), { renewed: true });
       throw e;
+    }
+  }
+
+  /** Дія з уже надісланим повідомленням. Гілка в архіві прокидається від коротенького повідомлення, яке одразу зникає. false — його вже немає. */
+  async revise(url, t, had, act) {
+    const once = async () => {
+      try { await act(); return true; } catch (e) {
+        if ([GONE, NO_CHANNEL].includes(e.code)) return false;
+        throw e;
+      }
+    };
+    try { return await once(); } catch (e) {
+      if (e.code !== ASLEEP || !had.thread) throw e;
+      const poke = await this.sender.send(url, { text: 'Оновлюю документи в гілці…', threadId: had.thread, ...this.look(t.side, t) });
+      try { return await once(); } finally { await this.sender.remove(url, poke.id, had.thread).catch(() => {}); }
     }
   }
 
@@ -176,11 +193,8 @@ class Mirror {
     const embeds = [toEmbed(folderCard(row))];
     const had = row.sent?.[t.id];
     if (had) {
-      try { await this.sender.edit(url, had.msg, { embeds, threadId: had.thread }); } catch (e) {
-        // Гілку чи картку прибрали в Discord: нова з’явиться разом із наступним документом
-        if (![GONE, NO_CHANNEL].includes(e.code)) throw e;
-        delete row.sent[t.id];
-      }
+      // Гілку чи картку прибрали в Discord: нова з’явиться разом із наступним документом
+      if (!(await this.revise(url, t, had, () => this.sender.edit(url, had.msg, { embeds, threadId: had.thread })))) delete row.sent[t.id];
       return;
     }
     const sent = await this.post(url, t, { embeds, ...this.look(row.side, t) }, { title: threadName(`${row.no} — ${row.title}`), only: true });
@@ -198,8 +212,7 @@ class Mirror {
     const embeds = [toEmbed(docCard(doc, BY_KEY[doc.type], { db: this.docs.lookup(), folder }), files[0].name)];
     const had = this.sentTo(doc, t);
     if (had && !text) {
-      try { await this.sender.edit(url, had.msg, { embeds, threadId: had.thread, files }); } catch (e) {
-        if (![GONE, NO_CHANNEL].includes(e.code)) throw e;
+      if (!(await this.revise(url, t, had, () => this.sender.edit(url, had.msg, { embeds, threadId: had.thread, files })))) {
         doc.sent = doc.sent.filter((x) => x !== had);
         this.store.save();
       }
@@ -209,25 +222,29 @@ class Mirror {
     if (own && !folder.sent?.[t.id] && !this.fixed(url)) await this.sendFolder(folder, t);
     const p = !own && slot?.by === 'person' && !doc.fields?.more?.length ? doc.fields?.person : null;
     const key = personKey(p);
-    const threadId = own ? folder.sent?.[t.id]?.thread ?? '' : t.threads?.[key] ?? '';
+    const home = () => (own ? folder.sent?.[t.id]?.thread : t.threads?.[key]) ?? '';
     const title = threadName(own ? `${folder.no} — ${folder.title}` : key ? [p.name, p.passport].filter(Boolean).join(' | ') : `${doc.regNo} — ${doc.title}`);
     // Звичайний канал відповість «потрібна назва теми», якщо він форум; гілка потрібна одразу лише справі та людині
-    const sent = await this.post(url, t, { text, embeds, files, ...this.look(doc.side, t) }, { threadId, title: t.forum || own || key ? title : '' }).catch((e) => {
-      if (e.code !== NEEDS_THREAD) throw e;
-      t.forum = true;
-      return this.post(url, t, { text, embeds, files, ...this.look(doc.side, t) }, { title });
+    const body = { text, embeds, files, ...this.look(doc.side, t) };
+    const put = () => this.post(url, t, body, { threadId: home(), title: t.forum || own || key ? title : '' });
+    const sent = await put().catch(async (e) => {
+      if (e.code === NEEDS_THREAD) t.forum = true;
+      else if (e.code !== NO_CHANNEL || !home()) throw e;
+      // Гілку видалили в Discord: справа відкриває нову зі своєю карткою, людина — зі своїм іменем
+      else if (own) { delete folder.sent[t.id]; await this.sendFolder(folder, t); } else delete t.threads[key];
+      return put();
     });
-    if (sent.thread && key) t.threads = { ...t.threads, [key]: sent.thread };
-    if (sent.thread && own && sent.renewed) folder.sent = { ...folder.sent, [t.id]: { msg: sent.id, thread: sent.thread } };
+    if (sent.thread && key && !this.fixed(url)) t.threads = { ...t.threads, [key]: sent.thread };
     this.targets.mark(doc, t.id, sent);
   }
 
-  /** Документ видалено з журналу: його повідомлення в каналах теж зникають. sent — позначки, взяті до видалення. */
-  async erase(sent) {
-    for (const x of sent.filter((s) => s.msg)) {
-      const t = this.store.get('targets', x.target);
-      if (t?.secret) await this.sender.remove(this.targets.webhook(t.id), x.msg, x.thread).catch(() => {});
-    }
+  /** Документ видалено з журналу: його повідомлення в каналах теж зникають. sent — позначки, взяті до видалення; no — його номер. */
+  erase(sent, no = '') {
+    for (const x of sent) if (x.msg && this.store.get('targets', x.target)?.secret) this.push({ wipe: { msg: x.msg, thread: x.thread ?? '' }, no }, x.target);
+  }
+  wipe({ msg, thread }, t) {
+    const url = this.targets.webhook(t.id);
+    return this.revise(url, t, { msg, thread }, () => this.sender.remove(url, msg, thread));
   }
 }
 

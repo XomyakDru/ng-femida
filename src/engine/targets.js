@@ -56,8 +56,9 @@ class Targets {
       else {
         const hook = webhookUrl(raw);
         must(hook, 'Впишіть адресу вебхука або увійдіть через Discord. Адреса починається з https://discord.com/api/webhooks/');
-        // Інший канал — інші гілки
-        Object.assign(row, { secret: this.box.lock(hook), forum: null, threads: {} });
+        row.secret = this.box.lock(hook);
+        // Інший канал — інші гілки й повідомлення; та сама адреса ще раз нічого не змінює
+        if (!old?.secret || webhookUrl(this.box.open(old.secret)) !== hook) { Object.assign(row, { forum: null, threads: {} }); if (old) this.unlink(old.id); }
       }
     } else {
       must(kind !== 'discord' || CHANNEL.test(raw), 'Потрібне посилання на канал Discord: правий клік на каналі → «Копіювати посилання».');
@@ -74,6 +75,12 @@ class Targets {
     const url = t.kind === 'webhook' && t.secret ? webhookUrl(this.box.open(t.secret)) : null;
     must(url, `«${t.name}»: впишіть адресу вебхука ще раз — на цьому комп’ютері її немає.`);
     return url;
+  }
+
+  /** Місце веде в інший канал: попередні повідомлення вже не його, тож документи й справи можна надіслати туди знову. */
+  unlink(id) {
+    for (const d of this.store.list('docs')) if (d.sent?.some((x) => x.target === id && x.msg)) d.sent = d.sent.map(({ msg, thread, ...x }) => (x.target === id ? x : { ...x, ...(msg ? { msg, thread } : {}) }));
+    for (const f of this.store.list('folders')) if (f.sent?.[id]) delete f.sent[id];
   }
 
   /** Позначка в документі: де й коли опубліковано; at — повідомлення й гілка Discord, щоб згодом його оновити. */

@@ -27,6 +27,7 @@ const author = (name) => String(name ?? '').replace(/discord|clyde/gi, '').trim(
 const REASON = {
   10015: 'вебхук видалено. Створіть новий і впишіть його адресу', 50027: 'адреса вебхука неправильна', 10003: 'канал або гілку видалено', 40005: 'файл завеликий для цього сервера',
   220001: 'це форум-канал: у місці публікації впишіть «Назву теми»', 220003: 'назва теми діє лише у форум-каналі: приберіть її', 10008: 'це повідомлення в каналі вже видалено',
+  40067: 'форум вимагає тег для кожної теми. Вимкніть «Вимагати теги» в налаштуваннях каналу', 50083: 'гілку закрито. Відкрийте її в Discord', 160005: 'гілку закрито. Відкрийте її в Discord',
 };
 /** Повідомлення з файлами: payload_json і files[n] в одній формі. */
 const form = (payload, files = []) => () => {
@@ -64,6 +65,8 @@ function createSender(request) {
       const target = new URL(url);
       target.searchParams.set('wait', 'true');
       if (threadId) target.searchParams.set('thread_id', threadId);
+      // Гілка — та, яку просять, або та, у яку веде сама адреса вебхука («?thread_id=…»)
+      const inside = target.searchParams.get('thread_id') ?? '';
       const parts = batches(files);
       let first = null;
       for (const [i, part] of parts.entries()) {
@@ -81,7 +84,7 @@ function createSender(request) {
           if (i) e.message = `Надіслано частину аркушів (${i} з ${parts.length} повідомлень). ${e.message}`;
           throw e;
         }
-        first ??= { id: String(sent.id ?? ''), thread: threadId || (thread && sent.channel_id ? String(sent.channel_id) : '') };
+        first ??= { id: String(sent.id ?? ''), thread: inside || (thread && sent.channel_id ? String(sent.channel_id) : '') };
         if (!i && thread && sent.channel_id) target.searchParams.set('thread_id', sent.channel_id);
       }
       return first;

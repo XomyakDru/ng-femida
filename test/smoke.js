@@ -793,7 +793,7 @@ async function factionPass(sys) {
     if (quiet) await click('[data-mirror] input'); else await shot('45-mirror-line');
     await click('[data-sign]');
     await until(`document.querySelector('.doc .top h2')?.textContent === 'НАК-ВКР-00${quiet ? 2 : 1}'`, 'догану підписано');
-    if (!quiet) { for (let i = 0; i < 100 && discord.messages.size === before; i += 1) await wait(50); }
+    if (!quiet) { for (let i = 0; i < 100 && discord.messages.size === before; i += 1) await wait(50); await until("document.querySelector('[data-mail]')?.textContent === 'надіслано'", 'стан надсилання на сторінці документа'); }
   }
   await wait(300);
   assert.equal(discord.messages.size, before + 1);

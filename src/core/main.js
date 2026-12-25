@@ -207,6 +207,14 @@ async function selftest(dir) {
     for (const [i, png] of pngs.entries()) await host.write(pathShim.join(dir, `sheet-${i + 1}.png`), Buffer.from(png, 'base64'));
     const [pdf] = await host.render('pdf', doc);
     await host.write(pathShim.join(dir, `sheet.pdf`), Buffer.from(pdf, 'base64'));
+    // Бланк фракції: емблема й печатка — маски SVG, їх кожен рушій малює по-своєму
+    mem.data.settings.side = 'npu_vkr';
+    Object.assign(mem.data.settings.profiles.npu_vkr, { name: 'Перевірка Збірки', passport: '1', position: 'npu_uhead' });
+    const fac = docs.preview({ type: 'p_talk', input: { person: { name: 'Тест Тестовий', passport: '2' }, article: 'ст. 1 КК' } }).doc;
+    const [first] = await host.render('png', fac);
+    await host.write(pathShim.join(dir, `faction-1.png`), Buffer.from(first, 'base64'));
+    const [facPdf] = await host.render('pdf', fac);
+    await host.write(pathShim.join(dir, `faction.pdf`), Buffer.from(facPdf, 'base64'));
     const box = makeBox(await call('secrets'));
     if (box.open(box.lock('перевірка')) !== 'перевірка') throw new Error('шифрування');
     await host.write(pathShim.join(dir, `ok.txt`), `pages=${pngs.length}`);

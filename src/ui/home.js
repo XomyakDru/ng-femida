@@ -28,7 +28,7 @@
     UI.tint();
     const mine = Object.keys(meta.sides).filter(named);
     root.innerHTML = `<div class="hello"><div class="home"><h1>${ready ? 'Оберіть фракцію' : 'Феміда NG'}</h1><p>${ready ? 'Далі — відділ. У кожного свій профіль, журнал і нумерація.' : 'Документи всіх державних фракцій штату NG в одному застосунку. Без входу й паролів: усе зберігається на цьому комп’ютері.'}</p>
-      ${mine.length ? `<div class="recent" aria-label="Мої відділи">${mine.map((k) => `<button class="mychip" data-fac="${esc(UI.facOf(k))}" data-side="${esc(k)}" data-go-side="${esc(k)}">${UI.sign(k)}<span><b>${esc(UI.state.settings.profiles[k].name)}</b><small>${esc(UI.unitTitle(k))} · ${esc(UI.posTitle(UI.state.settings.profiles[k], k))}</small></span></button>`).join('')}</div>` : ''}
+      ${mine.length ? `<div class="recent" aria-label="Мої відділи">${mine.map((k) => `<button class="mychip" data-fac="${esc(UI.facOf(k))}" data-side="${esc(k)}" data-go-side="${esc(k)}">${UI.emblem(UI.facOf(k))}<span><b>${esc(UI.state.settings.profiles[k].name)}</b><small>${esc(UI.unitTitle(k))} · ${esc(UI.posTitle(UI.state.settings.profiles[k], k))}</small></span></button>`).join('')}</div>` : ''}
       <div class="facs">${Object.entries(meta.factions).map(([k, f]) => `<button class="card pickfac" data-fac="${esc(k)}" data-f="${esc(k)}">${UI.emblem(k)}<b>${esc(f.name)}</b><span>${esc(f.full)}</span><small>${esc(f.about)}</small><em>${parts(sidesOf(k).length)}</em></button>`).join('')}</div>
       ${ready ? `<button class="btn ghost" data-back style="margin-top:22px">${UI.icon('back')}Назад</button>` : ''}${by}</div></div>`;
     for (const b of $$('[data-go-side]', root)) b.onclick = () => enter(root, b.dataset.goSide);

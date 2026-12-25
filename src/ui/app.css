@@ -7,11 +7,11 @@
   --ok: #5fe3a8; --warn: #ffc861; --bad: #ff8088;
   --ui: Manrope, "Segoe UI", sans-serif; --head: Unbounded, Manrope, sans-serif; --code: "JetBrains Mono", Consolas, monospace;
 }
-body[data-side="court"] { --acc: #f3c96b; --acc-2: #d99a2b; --acc-ink: #1b1303; --glow: 235, 175, 70; }
-body[data-side="gov"] { --acc: #8fb4ff; --acc-2: #4a78f0; --acc-ink: #050d22; --glow: 90, 130, 255; }
-body[data-side="ka"] { --acc: #c9a6ff; --acc-2: #8d5cf0; --acc-ink: #12062a; --glow: 150, 100, 250; }
-body[data-side="udo"] { --acc: #7fe3b0; --acc-2: #27ab74; --acc-ink: #03180e; --glow: 50, 190, 130; }
-body[data-side="ogp"] { --acc: #6fe0f5; --acc-2: #1fa8cf; --acc-ink: #03161c; --glow: 60, 190, 230; }
+[data-side="court"] { --acc: #f3c96b; --acc-2: #d99a2b; --acc-ink: #1b1303; --glow: 235, 175, 70; }
+[data-side="gov"] { --acc: #8fb4ff; --acc-2: #4a78f0; --acc-ink: #050d22; --glow: 90, 130, 255; }
+[data-side="ka"] { --acc: #c9a6ff; --acc-2: #8d5cf0; --acc-ink: #12062a; --glow: 150, 100, 250; }
+[data-side="udo"] { --acc: #7fe3b0; --acc-2: #27ab74; --acc-ink: #03180e; --glow: 50, 190, 130; }
+[data-side="ogp"] { --acc: #6fe0f5; --acc-2: #1fa8cf; --acc-ink: #03161c; --glow: 60, 190, 230; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
@@ -269,7 +269,7 @@ details.more > div { padding: 0 15px 2px; }
 .sends .raw { overflow-wrap: anywhere; user-select: text; }
 
 /* ── фракції: колір сторінки й карток ── */
-[data-fac="dvv"] { --acc: #8ea2ff; --acc-2: #5b6cff; --acc-ink: #0a0d1c; --glow: 110, 130, 255; }
+[data-fac="dvv"]:not([data-side]), [data-fac="dvv"][data-side=""] { --acc: #8ea2ff; --acc-2: #5b6cff; --acc-ink: #0a0d1c; --glow: 110, 130, 255; }
 [data-fac="npu"] { --acc: #5fb0ff; --acc-2: #2b78e0; --acc-ink: #04122a; --glow: 60, 140, 255; }
 [data-fac="ngu"] { --acc: #b4d46a; --acc-2: #7da32f; --acc-ink: #121a02; --glow: 150, 190, 70; }
 [data-fac="sbu"] { --acc: #4fe0d0; --acc-2: #17a398; --acc-ink: #02191a; --glow: 50, 200, 190; }
@@ -284,7 +284,6 @@ details.more > div { padding: 0 15px 2px; }
 .mychip { display: flex; align-items: center; gap: 12px; padding: 9px 16px 9px 12px; border: 1px solid rgba(var(--glow), 0.4); border-radius: 16px; background: rgba(var(--glow), 0.1); text-align: left; cursor: pointer; transition: background 0.15s; }
 .mychip:hover { background: rgba(var(--glow), 0.2); }
 .mychip .fmark { width: 30px; height: 30px; color: var(--acc); }
-.mychip img { width: 28px; height: 34px; object-fit: contain; filter: invert(1) brightness(1.7); }
 .mychip b { display: block; line-height: 1.25; }
 .mychip small { color: var(--ink-2); font-size: 12px; }
 .facs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -318,7 +317,6 @@ details.more > div { padding: 0 15px 2px; }
 .hop button.on { border-color: var(--acc); background: rgba(var(--glow), 0.16); }
 .hop svg { width: 17px; height: 17px; }
 .hop .fmark { width: 21px; height: 21px; color: var(--acc); }
-.hop img { width: 18px; height: 22px; object-fit: contain; filter: invert(1) brightness(1.6); }
 .hop .long { flex: 1; width: auto; font-weight: 600; font-size: 13px; }
 .side h6 { margin: 12px 12px 3px; color: var(--ink-3); font: 600 11px/1.4 var(--ui); letter-spacing: 0.05em; }
 .tools2 .nav { gap: 10px; padding: 6px 10px; min-height: 33px; border-radius: 10px; font-size: 13.5px; }
@@ -396,7 +394,7 @@ details.more > div { padding: 0 15px 2px; }
 .col > header b { font: 500 13px var(--head); }
 .col > header i { font: 500 12px var(--code); color: var(--ink-3); }
 .col.done { opacity: 0.72; }
-.col.over { border-color: var(--acc); background: rgba(var(--glow), 0.12); opacity: 1; }
+.col.drop { border-color: var(--acc); background: rgba(var(--glow), 0.12); opacity: 1; }
 .col .work1 { touch-action: none; }
 .work1.lift { opacity: 0.35; }
 .work1.ghost2 { position: fixed; z-index: 40; pointer-events: none; background: #1a2140; border-color: var(--acc); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }

@@ -27,7 +27,7 @@
     ${UI.embed(card)}<div class="row"><button class="btn sm" data-open="${esc(m.id)}">Відкрити бланк</button>${folder && m.folder ? `<button class="btn sm ghost" data-folder="${esc(m.folder.id)}">${UI.icon('folder')}${esc(m.folder.no)}</button>` : ''}${live && m.mail.state === 'none' ? `<button class="btn sm ghost" data-post="${esc(m.id)}">${UI.icon('send')}У Discord</button>` : ''}</div></div></article>`; };
   const wireMessages = (root, from) => {
     for (const b of $$('[data-open]', root)) b.onclick = () => UI.go('doc', { id: b.dataset.open, from });
-    for (const b of $$('[data-folder]', root)) b.onclick = () => UI.go('folder', { id: b.dataset.folder });
+    for (const b of $$('.msg [data-folder]', root)) b.onclick = () => UI.go('folder', { id: b.dataset.folder });
     for (const b of $$('[data-retry]', root)) b.onclick = () => UI.busy(b, async () => { if ((await UI.call('mirrorRetry', { id: b.dataset.retry })) !== undefined) UI.redraw(); });
     for (const b of $$('[data-post]', root)) b.onclick = () => UI.busy(b, async () => { if ((await UI.call('mirrorDoc', { id: b.dataset.post })) !== undefined) UI.redraw(); });
   };
@@ -134,7 +134,7 @@
       let ghost = null;
       let moved = false;
       const over = (e) => document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.col')).find(Boolean) ?? null;
-      const clear = () => { ghost?.remove(); ghost = null; start = null; card.classList.remove('lift'); for (const c of $$('.col.over', root)) c.classList.remove('over'); };
+      const clear = () => { UI.dragging = false; ghost?.remove(); ghost = null; start = null; card.classList.remove('lift'); for (const c of $$('.col.drop', root)) c.classList.remove('drop'); };
       card.onpointerdown = (e) => { if (e.button === 0) { start = [e.clientX, e.clientY]; moved = false; } };
       card.onpointermove = (e) => {
         if (!start) return;
@@ -148,10 +148,12 @@
           document.body.append(ghost);
           card.classList.add('lift');
           moved = true;
+          // Подія з Discord не перемальовує дошку під рукою
+          UI.dragging = true;
         }
         ghost.style.transform = `translate(${e.clientX - start[0]}px, ${e.clientY - start[1]}px) rotate(1.5deg)`;
         const col = over(e);
-        for (const c of $$('.col', root)) c.classList.toggle('over', c === col);
+        for (const c of $$('.col', root)) c.classList.toggle('drop', c === col);
       };
       card.onpointerup = async (e) => {
         const col = ghost && over(e);

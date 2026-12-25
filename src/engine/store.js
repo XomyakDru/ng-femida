@@ -44,7 +44,8 @@ const profiles = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => [k,
 const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),
-  settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
+  // recent — у яких органах і відділах працювали останніми: для перемикача в меню
+  settings: { side: null, recent: [], phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
   // Вхід у бібліотеку зразків, зашифрований
   library: '',
   // Пакет правил, як його підписав власник (див. engine/rules.js): працює й без інтернету; off — id пакета, від якого відмовилися
@@ -86,7 +87,7 @@ function revive(raw) {
   out.layouts = Object.fromEntries(Object.entries(isObject(raw.layouts) ? raw.layouts : {}).map(([k, v]) => [k, cleanLayout(v)]).filter(([, v]) => v));
   const s = raw.settings;
   out.settings = {
-    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null,
+    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null, recent: [...new Set(Array.isArray(s.recent) ? s.recent : [])].filter((k) => typeof k === 'string' && Object.hasOwn(SIDES, k)).slice(0, 10),
     phrase: typeof s.phrase === 'string' ? s.phrase : PHRASE, verify: s.verify !== false, exportDir: typeof s.exportDir === 'string' ? s.exportDir : '', autostart: s.autostart === true,
     profiles: profiles(s.profiles), cast: cast(s.cast),
   };

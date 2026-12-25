@@ -75,6 +75,8 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   const court = new Court(store);
   const docs = new Docs(store, court);
   const settings = () => store.data.settings;
+  /** Працюємо в цьому органі чи відділі; останні лишаються в перемикачі меню. */
+  const enter = (side) => { settings().side = side; settings().recent = [side, ...settings().recent.filter((k) => k !== side)].slice(0, 10); };
   const sideRows = (name) => store.list(name).filter((x) => x.side === settings().side);
 
   const defaultDir = () => path.join(info.documents, 'Феміда NG');
@@ -277,12 +279,12 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     // ---------- профіль і налаштування ----------
     setSide({ side }) {
       must(SIDES[side], 'Оберіть орган.');
-      settings().side = side;
+      enter(side);
       store.save();
     },
     saveProfile({ side, ...fields }) {
       Object.assign(settings().profiles[side], person(side, fields));
-      settings().side = side;
+      enter(side);
       store.save();
     },
 
@@ -295,7 +297,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       must(list.length + (cur.name ? 1 : 0) <= CAST_MAX, `Персонажів в одному органі може бути до ${CAST_MAX + 1}.`);
       if (cur.name) list.push({ ...cur, id: uid() });
       settings().profiles[side] = { ...cur, ...fresh, signature: null, seal: null };
-      settings().side = side;
+      enter(side);
       store.save();
     },
     switchCharacter({ side, id }) {
@@ -308,7 +310,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       list.splice(i, 1, ...(cur.name ? [{ ...cur, id }] : []));
       settings().profiles[side] = { ...cur, ...next };
       delete settings().profiles[side].id;
-      settings().side = side;
+      enter(side);
       store.save();
     },
     removeCharacter({ side, id }) {

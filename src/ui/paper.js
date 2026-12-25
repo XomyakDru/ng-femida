@@ -295,7 +295,8 @@
       };
       if (fitsAt()) { if (exact) single(); else restore(); continue; }
       // Ледь не вміщується (до ~12 % аркуша) — спершу щільніші відступи, щоб не було аркуша з одним рядком і підписом
-      if (sheet.getBoundingClientRect().height <= H * 1.12) {
+      // (у протоколах фракцій багато рядків таблиць, тож щільніші відступи звільняють більше місця)
+      if (sheet.getBoundingClientRect().height <= H * (sheet.matches('.fac') ? 1.3 : 1.12)) {
         sheet.classList.add('tight');
         if (fitsAt()) { if (exact) single(); else restore(); continue; }
         sheet.classList.remove('tight');

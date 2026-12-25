@@ -41,11 +41,14 @@
     // Інші відділи, де вже є профіль, — перемикач під іменем
     const recent = [...new Set([settings.side, ...settings.recent, ...Object.keys(UI.state.meta.sides)])].filter((k) => settings.profiles[k].name).slice(0, 5);
     const mine = Object.keys(UI.state.meta.sides).filter((k) => recent.includes(k));
+    // Кілька відділів однієї фракції мають ту саму емблему, тож їх розрізняє назва
+    const twin = (k) => mine.filter((x) => UI.facOf(x) === UI.facOf(k)).length > 1;
+    const short = ({ mark, short: own }) => mark ?? own ?? 'КЕР';
     const button = ([k, name, icon]) => `<button class="nav${(PARENT[page] ?? page) === k ? ' on' : ''}" data-go="${k}">${UI.icon(icon)}${name}${count[k] ? `<i>${count[k]}</i>` : ''}</button>`;
     // Довгий список каналів лишається прокрученим там, де був
     const sideTop = $('.side', root)?.scrollTop ?? 0;
     root.innerHTML = `<div class="shell"><nav class="side"><button class="who" data-go="settings">${UI.sign(settings.side)}<span><b>${esc(me.name)}</b><small>${esc(UI.posTitle(me, settings.side))}</small></span></button>
-      <div class="hop"><button data-swap title="Усі фракції та відділи" aria-label="Усі фракції та відділи">${UI.icon('home')}</button>${mine.length > 1 ? mine.map((k) => `<button data-hop="${esc(k)}" data-fac="${esc(UI.facOf(k))}" data-side="${esc(k)}" class="${k === settings.side ? 'on' : ''}" title="${esc(UI.unitTitle(k))}" aria-label="${esc(UI.unitTitle(k))}">${UI.emblem(UI.facOf(k))}</button>`).join('') : `<button class="long" data-swap>Змінити ${fac ? 'фракцію' : 'орган'}</button>`}</div>
+      <div class="hop"><button data-swap title="Усі фракції та відділи" aria-label="Усі фракції та відділи">${UI.icon('home')}</button>${mine.length > 1 ? mine.map((k) => `<button data-hop="${esc(k)}" data-fac="${esc(UI.facOf(k))}" data-side="${esc(k)}" class="${k === settings.side ? 'on' : ''}" title="${esc(UI.unitTitle(k))}" aria-label="${esc(UI.unitTitle(k))}">${twin(k) ? `<b>${esc(short(UI.state.meta.sides[k]))}</b>` : UI.emblem(UI.facOf(k))}</button>`).join('') : `<button class="long" data-swap>Змінити ${fac ? 'фракцію' : 'орган'}</button>`}</div>
       ${fac ? `${nav.slice(0, 1).map(button).join('')}${channelNav(page, arg)}<h6>Застосунок</h6><div class="tools2">${nav.slice(1).map(button).join('')}</div>` : nav.map(button).join('')}
       <div class="update" data-update></div><div class="by">By Richi</div></nav>
       <main class="main${PARENT[page] ? ' full' : ''}"></main></div>`;

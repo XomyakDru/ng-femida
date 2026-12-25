@@ -140,11 +140,11 @@ const SIGNATURE_ORG = {
 
 // Органи, від імені яких працюють у застосунку; у кожного свій профіль, журнал і нумерація
 const SIDES = {
-  gov: { name: 'Уряд', faction: 'dvv', full: 'Кабінет Міністрів та Апарат Уряду', about: 'Укази, розпорядження, накази міністрів, постанови Кабміну, закони, кадрові акти', positions: ['pm', 'vpm', 'kau', ...MINISTERS, 'dep_min', 'npu_head', 'sec_officer', 'instructor', 'trainee'] },
-  court: { name: 'Суд', faction: 'dvv', full: 'Суд штату NG', about: 'Ухвали, вироки, рішення, ордери, реабілітація, кадрові розпорядження', positions: ['judge', 'judge_appeal', 'court_sec'] },
-  ogp: { name: 'Прокуратура', faction: 'dvv', full: 'Офіс Генерального прокурора', about: 'Постанови, обвинувальні акти, приписи, запити, перевірки, накази', positions: ['pros', 'pros_sr', 'gp_dep', 'gp', 'trainee_pros'] },
-  ka: { name: 'Колегія Адвокатів', faction: 'dvv', full: 'Державна Колегія Адвокатів', about: 'Розпорядження Голови, призначення, стягнення, рапорти', positions: ['ka_head', 'ka_dep', 'lawyer_sr', 'lawyer', 'trainee_ka'] },
-  udo: { name: 'Держохорона', faction: 'dvv', full: 'Управління державної охорони', about: 'Накази Керівника, кадрові акти, рапорти, передача затриманих', positions: ['udo_head', 'udo_dep', 'udo_off_sr', 'udo_off', 'udo_agent_sr', 'udo_agent'] },
+  gov: { name: 'Уряд', faction: 'dvv', short: 'УРЯД', full: 'Кабінет Міністрів та Апарат Уряду', about: 'Укази, розпорядження, накази міністрів, постанови Кабміну, закони, кадрові акти', positions: ['pm', 'vpm', 'kau', ...MINISTERS, 'dep_min', 'npu_head', 'sec_officer', 'instructor', 'trainee'] },
+  court: { name: 'Суд', faction: 'dvv', short: 'СУД', full: 'Суд штату NG', about: 'Ухвали, вироки, рішення, ордери, реабілітація, кадрові розпорядження', positions: ['judge', 'judge_appeal', 'court_sec'] },
+  ogp: { name: 'Прокуратура', faction: 'dvv', short: 'ОГП', full: 'Офіс Генерального прокурора', about: 'Постанови, обвинувальні акти, приписи, запити, перевірки, накази', positions: ['pros', 'pros_sr', 'gp_dep', 'gp', 'trainee_pros'] },
+  ka: { name: 'Колегія Адвокатів', faction: 'dvv', short: 'КА', full: 'Державна Колегія Адвокатів', about: 'Розпорядження Голови, призначення, стягнення, рапорти', positions: ['ka_head', 'ka_dep', 'lawyer_sr', 'lawyer', 'trainee_ka'] },
+  udo: { name: 'Держохорона', faction: 'dvv', short: 'УДО', full: 'Управління державної охорони', about: 'Накази Керівника, кадрові акти, рапорти, передача затриманих', positions: ['udo_head', 'udo_dep', 'udo_off_sr', 'udo_off', 'udo_agent_sr', 'udo_agent'] },
 };
 
 Object.assign(POS, FACTION_POS);

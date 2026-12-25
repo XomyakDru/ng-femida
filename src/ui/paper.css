@@ -147,7 +147,12 @@
 .sheet p.kvr + p:not(.kvr):not(.sec) { margin-top: 10px; }
 .sheet.tight p.kvr { margin: 0; padding: 2.5px 0; }
 .sheet.tight p.sec { margin: 9px 0 3px; }
-.sheet.fac.tight .kind { margin-top: 14px; }
+.sheet.fac.tight { padding-top: 38px; padding-bottom: 40px; }
+.sheet.fac.tight .kind { margin-top: 12px; }
+.sheet.fac.tight .rule2 { margin: 9px 0 7px; }
+.sheet.fac.tight .meta.m2 { margin-top: 5px; }
+.sheet.fac.tight .fhead .arms { width: 72px; height: 72px; margin: 0; }
+.sheet.fac.tight .sign { min-height: 122px; }
 /* Посвідчення, перепустки, дипломи: рамка й велика емблема по центру */
 .sheet.fcard { padding: 74px 92px 66px; }
 .sheet.fcard::after { content: ""; position: absolute; inset: 34px; border: 3px solid var(--fac); outline: 1px solid var(--fac); outline-offset: -9px; pointer-events: none; }

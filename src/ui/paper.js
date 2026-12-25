@@ -282,9 +282,10 @@
       // Аркуші завжди верстаються на справжній ширині A4 (794 px), тож перегляд, PNG і PDF однакові; у вужчій колонці аркуші лише зменшуються
       const W = 794;
       const H = W * 297 / 210;
-      Object.assign(sheet.style, { width: `${W}px`, maxWidth: 'none' });
+      // Висота — власна, а не через aspect-ratio: WebKit (macOS) за ним не дає аркушу рости разом із текстом, і довгий документ здавався б коротким
+      Object.assign(sheet.style, { width: `${W}px`, maxWidth: 'none', aspectRatio: 'auto', minHeight: `${H}px` });
       const fitsAt = () => sheet.getBoundingClientRect().height <= H + 1;
-      const restore = () => Object.assign(sheet.style, { width: '', maxWidth: '' });
+      const restore = () => Object.assign(sheet.style, { width: '', maxWidth: '', aspectRatio: '', minHeight: '' });
       const single = () => {
         const box = document.createElement('div');
         box.className = 'pages';

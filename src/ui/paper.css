@@ -90,6 +90,8 @@
 }
 /* Аркуші A4: довгий документ — кілька сторінок з номерами (App.paginate) */
 .pages { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; }
+/* Готовий аркуш має точну висоту A4 без aspect-ratio: у flex-колонці WebKit (macOS) додає до неї ще й відступи, і бланк стискався б */
+.pages > .sheet { aspect-ratio: auto; min-height: calc(794px * 297 / 210); }
 .sheet.a4 { height: calc(794px * 297 / 210); }
 .sheet.tight .gap { min-height: 12px; }
 .sheet.tight p { margin-bottom: 5px; }

@@ -25,7 +25,13 @@ const until = async (code, what, ms = 5000) => {
   for (let i = 0; i < ms / 50; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
   throw new Error(`Не дочекалися: ${what ?? code} [${await js("return document.querySelector('#toasts').textContent + ' / ' + (document.querySelector('.box')?.textContent ?? '')")}]`);
 };
-const click = async (sel) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`document.querySelector(${JSON.stringify(sel)}).click()`); };
+// Кнопки вікна мають бути на екрані: ту, що сховалася за край, людина не натисне
+const inView = (sel) => js(`const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth`);
+const click = async (sel) => {
+  await until(`document.querySelector(${JSON.stringify(sel)})`, sel);
+  if (/data-(ok|no)\b/.test(sel)) assert.ok(await inView(sel), `${sel}: кнопка за краєм вікна`);
+  await js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+};
 const fill = async (sel, value) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));`); };
 const call = async (name, arg) => { const r = await js(`return femida.call(${JSON.stringify(name)}, ${JSON.stringify(arg ?? {})})`); assert.ok(r.ok, `${name}: ${r.error}`); return r.value; };
 const shot = async (name) => { if (!shots) return; await wait(350); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
@@ -813,6 +819,14 @@ async function factionPass(sys) {
       await js(`await UI.go(${JSON.stringify(name)}, ${JSON.stringify(arg)})`);
       assert.ok(await js("const m = document.querySelector('.main'); return m.scrollWidth <= m.clientWidth + 1"), `${name} уміщується: ${w}`);
       if (w === 1080) await shot(`48-narrow-${name}${arg.key ?? ''}`);
+    }
+    // Довгі форми гортаються всередині вікна, а «Створити» й «Скасувати» лишаються на видноті
+    for (const open of ["UI.folderModal('case')", "UI.connect(UI.state.channels.find((c) => c.key === 'orders'))", 'UI.targetModal()', 'UI.personModal()']) {
+      await js(`void ${open};`);
+      await until("document.querySelector('.box [data-ok]')", open);
+      if (w === 1080 && open.includes('folder')) await shot('49-narrow-modal');
+      await click('.box [data-no]');
+      await until("!document.querySelector('.box')", `${open}: закрито`);
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });

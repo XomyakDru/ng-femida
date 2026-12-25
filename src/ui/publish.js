@@ -19,7 +19,11 @@
     missed: () => '<span class="chip warn">пропущено</span>', failed: () => '<span class="chip bad">не надіслано</span>',
   };
   const EDIT = '<button type="button" class="btn sm ghost" data-edit>Змінити</button>';
-  const fits = (t, type) => !t.types.length || t.types.includes(type);
+  // Підключений канал відділу бере лише свої документи (d.channel — канал документа)
+  const fits = (t, d) => (!t.channel || t.channel === d.channel?.key) && (!t.types.length || t.types.includes(d.type));
+  const channelOf = (t) => (t.channel ? UI.state.channels.find((c) => c.key === t.channel) : null);
+  /** Підключений канал відділу має своє вікно, решта місць — загальне. */
+  const editTarget = (t) => (channelOf(t) ? UI.connect(channelOf(t), t) : UI.targetModal(t));
 
   // ───────── місце публікації ─────────
   UI.targetModal = async (t = null) => {
@@ -37,7 +41,8 @@
         <label class="f" data-thread><span class="l">Назва теми (лише для форум-каналу Discord)</span><input name="thread" maxlength="100" placeholder="Напр.: {номер} — {назва}" value="${esc(t?.thread)}"></label>
         <label class="f"><span class="l">Текст повідомлення</span><textarea name="text" rows="4" maxlength="4000">${esc(t ? t.text : KIND[kind].text)}</textarea><span class="h">Підставляються самі: ${VARS.join(' ')}. Перед надсиланням текст можна змінити.</span></label>
         <details class="more"${t?.types.length ? ' open' : ''}><summary>Лише для певних документів</summary><div>${types.map(([k, name]) => `<label class="check"><input type="checkbox" data-type="${esc(k)}"${t?.types.includes(k) ? ' checked' : ''}><span>${esc(name)}</span></label>`).join('')}<p class="small muted">Нічого не позначено — для всіх.</p></div></details>
-        <label class="check" data-onrow><input type="checkbox" data-on${t?.on === false ? '' : ' checked'}><span>Одразу позначати у вікні публікації</span></label>`,
+        <label class="check" data-onrow><input type="checkbox" data-on${t?.on === false ? '' : ' checked'}><span>Одразу позначати у вікні публікації</span></label>
+        <label class="check" data-onrow><input type="checkbox" data-auto${t?.auto ? ' checked' : ''}><span>Надсилати сюди самі: кожен документ — карткою, одразу після підписання</span></label>`,
       onOpen: (b) => {
         const el = (n) => $(`[name=${n}]`, b);
         const sync = () => {
@@ -55,7 +60,7 @@
           el('url').placeholder = hook && t?.kind === 'webhook' && t.ready ? 'Збережено. Впишіть нову, щоб замінити' : x.place;
           $('datalist', b).innerHTML = kind === 'forum' ? FORUM.map(([u, l]) => `<option value="${u}">${esc(l)}</option>`).join('') : '';
           $('[data-thread]', b).classList.toggle('hidden', !hook);
-          $('[data-onrow]', b).classList.toggle('hidden', !hook);
+          for (const el2 of $$('[data-onrow]', b)) el2.classList.toggle('hidden', !hook);
         };
         $('[data-login]', b).onclick = async () => {
           // Нове натискання починає вхід заново, відповідь попереднього вже не потрібна
@@ -78,7 +83,7 @@
       onOk: async (b) => Boolean(await UI.call('saveTarget', {
         id: t?.id, ...UI.read(b), ref: kind === 'webhook' && !$('[name=url]', b).value.trim() ? ref : '', thread: kind === 'webhook' ? $('[name=thread]', b).value : '',
         // Види, які видає інша посада, лишаються позначеними
-        types: [...(t?.types ?? []).filter((k) => !types.some(([x]) => x === k)), ...$$('[data-type]:checked', b).map((x) => x.dataset.type)], on: $('[data-on]', b).checked,
+        types: [...(t?.types ?? []).filter((k) => !types.some(([x]) => x === k)), ...$$('[data-type]:checked', b).map((x) => x.dataset.type)], on: $('[data-on]', b).checked, auto: kind === 'webhook' && $('[data-auto]', b).checked,
       })),
     });
   };
@@ -87,7 +92,7 @@
     const { targets, jobs, settings } = UI.state;
     const again = async () => { await UI.refresh(); UI.redraw(); };
     root.innerHTML = `<div class="head"><div class="grow"><h1>Публікація</h1><p>Куди надсилати готові документи: канали Discord на різних серверах, форум і сайт NG.</p></div><button class="btn pri" data-new>${UI.icon('plus')}Додати місце</button></div>
-      ${targets.length ? `<div class="list">${targets.map((t) => `<div class="entry"><span class="t"><b>${esc(t.name)}</b><small>${esc(KIND[t.kind].name)}${t.types.length ? ` · видів документів: ${t.types.length}` : ''}</small></span>${t.ready ? '' : '<span class="chip warn">впишіть адресу</span>'}
+      ${targets.length ? `<div class="list">${targets.map((t) => `<div class="entry"><span class="t"><b>${esc(t.name)}</b><small>${esc(t.channel ? `Канал відділу # ${channelOf(t)?.name ?? t.channel}` : KIND[t.kind].name)}${t.types.length ? ` · видів документів: ${t.types.length}` : ''}</small></span>${t.ready ? t.auto ? '<span class="chip ok">дублюється само</span>' : '' : '<span class="chip warn">впишіть адресу</span>'}
         ${t.kind === 'webhook' ? `<button class="btn sm ghost" data-check="${esc(t.id)}">Перевірити</button>` : `<button class="btn sm ghost" data-open="${esc(t.id)}">Відкрити</button>`}<button class="btn sm" data-edit="${esc(t.id)}">Змінити</button><button class="btn sm ghost" data-drop="${esc(t.id)}" title="Видалити" aria-label="Видалити">${UI.icon('bin')}</button></div>`).join('')}</div>`
     : `<div class="two">${Object.values(KIND).map((x) => `<section class="card"><h2>${esc(x.name)}</h2><p>${esc(x.hint)}.</p></section>`).join('')}</div>`}
       ${jobs.length ? `<div class="group"><h2>Заплановано</h2></div><div class="list">${jobs.map((j) => `<div class="entry" data-job="${esc(j.id)}"><span class="no">${esc(j.regNo)}</span><span class="t"><b>${esc(j.target)}</b><small>${esc(Paper.dt(j.at))}${j.error ? ` · ${esc(j.error)}` : ''}</small></span>${STATE[j.state](j)}
@@ -107,7 +112,7 @@
     const auto = $('[data-auto]', root);
     if (auto) auto.onchange = () => UI.call('saveAutostart', { on: auto.checked });
     $('[data-new]', root).onclick = async () => { if (await UI.targetModal()) again(); };
-    for (const b of $$('[data-edit]', root)) b.onclick = async () => { if (await UI.targetModal(targets.find((t) => t.id === b.dataset.edit))) again(); };
+    for (const b of $$('[data-edit]', root)) b.onclick = async () => { if (await editTarget(targets.find((t) => t.id === b.dataset.edit))) again(); };
     for (const b of $$('[data-open]', root)) b.onclick = () => UI.call('openTarget', { target: b.dataset.open });
     for (const b of $$('[data-check]', root)) b.onclick = () => UI.busy(b, async () => { const r = await UI.call('checkTarget', { target: b.dataset.check }); if (r) UI.toast('Працює: канал приймає документи.'); });
     for (const b of $$('[data-drop]', root)) b.onclick = async () => {
@@ -119,7 +124,7 @@
   // ───────── публікація документа ─────────
   /** Вікно публікації. count — скільки аркушів у документі, keep — уписане у вікні до зміни місць. */
   UI.publish = async (d, count, keep = { at: '', rows: new Map(), sent: (d.sent ?? []).map((x) => [x.target, x.at]) }) => {
-    const targets = UI.state.targets.filter((t) => fits(t, d.type));
+    const targets = UI.state.targets.filter((t) => fits(t, d));
     if (!targets.length) {
       if (await UI.confirm('Ще немає куди публікувати', UI.state.targets.length ? 'Для цього виду документа не позначено жодного місця.' : 'Додайте канал Discord або тему на форумі NG — один раз, далі вона буде у списку.', 'До місць публікації')) UI.go('publish');
       return;
@@ -131,7 +136,7 @@
     const plan = new Map(UI.state.jobs.filter((j) => j.doc === d.id && j.state === 'wait').map((j) => [j.to, j.at]));
     const planned = (at) => `<span class="chip">на ${esc(Paper.dt(at))}</span>`;
     const chip = (t) => (plan.has(t.id) ? planned(plan.get(t.id)) : sent.has(t.id) ? `<span class="chip ok">${esc(Paper.dt(sent.get(t.id)))}</span>` : '');
-    const body = (t) => `<details class="more"><summary>Текст повідомлення</summary><div><label class="f"><textarea rows="5" data-text aria-label="Текст повідомлення">${esc(fill(t, d)(t.text))}</textarea></label>${t.thread ? `<label class="f"><span class="l">Назва теми</span><input data-thread maxlength="100" value="${esc(fill(t, d)(t.thread).slice(0, 100))}"></label>` : ''}</div></details>`;
+    const body = (t) => `<details class="more"><summary>${t.channel ? 'Дописати над карткою' : 'Текст повідомлення'}</summary><div><label class="f"><textarea rows="${t.channel ? 2 : 5}" data-text aria-label="Текст повідомлення">${esc(fill(t, d)(t.text))}</textarea></label>${t.thread ? `<label class="f"><span class="l">Назва теми</span><input data-thread maxlength="100" value="${esc(fill(t, d)(t.thread).slice(0, 100))}"></label>` : ''}</div></details>`;
     const later = async (box, at) => {
       const r = await UI.ask('schedule', { id: d.id, target: box.dataset.t, text: $('[data-text]', box).value, thread: $('[data-thread]', box)?.value ?? '', at });
       if (r.ok) $('[data-s]', box).innerHTML = planned(r.value.at);
@@ -161,7 +166,7 @@
         }
         // Місце змінюється просто звідси: вікно відкривається знову, уписане для інших місць лишається
         const change = async (t) => {
-          if ($('[data-ok]', b.parentElement).disabled || !(await UI.targetModal(t))) return;
+          if ($('[data-ok]', b.parentElement).disabled || !(await (t ? editTarget(t) : UI.targetModal()))) return;
           await UI.refresh();
           const rows = new Map($$('.dest', b).filter((box) => box.dataset.t !== t?.id).map((box) => [box.dataset.t, snap(box).map((v, i) => (v === initial.get(box.dataset.t)[i] ? undefined : v))]));
           next = { at: at.value, rows, sent: [...sent] };

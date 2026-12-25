@@ -83,7 +83,7 @@ const APPOINT = {
   ka_dep: { by: ['ka_head'], act: 'РОЗ', approve: 'min_mju', law: 'Етап ІІІ: за погодженням з Міністром юстиції' },
   ka_head: { by: ['vpm', 'pm'], act: 'РОЗ', law: 'Вищі посади: розпорядження Віцепрем’єра за поданням Мін’юсту' },
   pros: { by: ['gp'], act: 'НАК', law: 'ст. 3.2.2: наказ Генерального прокурора' },
-  pros_sr: { by: ['gp'], act: 'НАК', law: 'Етап IV (квота 3)' },
+  pros_sr: { by: ['gp'], act: 'НАК', law: 'Етап IV (квота 5)' },
   gp_dep: { by: ['gp'], act: 'НАК', law: 'Етап IV (квота 2)' },
   court_sec: { by: ['judge_appeal', 'judge'], act: 'СУД', approveFor: { judge: 'judge_appeal' }, law: 'ст. 14.2 Закону про судоустрій' },
   judge: { by: ['judge_appeal'], act: 'СУД', law: 'ст. 12.2 Закону про судоустрій' },

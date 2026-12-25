@@ -301,4 +301,4 @@ const BLANK = make({
   body: (f) => ogpText(f.text),
 });
 
-module.exports = { SPECIAL_DOCS: [...GUARD, ...MED, ...MEDIA, ...ARMY, BLANK] };
+module.exports = { SPECIAL_DOCS: [...GUARD, ...MED, ...MEDIA, ...ARMY, BLANK], freeOf };

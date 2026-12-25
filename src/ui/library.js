@@ -76,12 +76,22 @@
   const unique = (rows, key, name) => [...new Map(rows.map((x) => [x[key], x[name]]))].sort((a, b) => a[1].localeCompare(b[1], 'uk'));
   const TOOLS = `<div class="tools filters"><input type="search" placeholder="Назва, опис або автор" aria-label="Пошук"><select data-f="who" aria-label="Хто видає"></select><select data-f="form" aria-label="Форма"></select><select data-f="type" aria-label="Вид документа"></select><select data-f="days" aria-label="Коли додано"></select><select data-f="sort" aria-label="Порядок"></select></div>
     <p class="row small muted found"><span data-count></span><button class="btn sm ghost" data-reset>Скинути фільтри</button></p><div class="tiles"></div>`;
-  const whoList = (f) => UI.opts([['mine', 'Для моєї посади'], ...Object.entries(UI.state.meta.sides).map(([k, x]) => [k, x.name])], f.who, 'Усі органи');
-  const filtered = (f) => Boolean(f.q || f.who || f.form || f.type || f.days);
-  const tile = (x, fav) => {
-    const { sides } = UI.state.meta;
-    return `<button class="card tile" data-id="${esc(x.id)}"><span class="row"><span class="chip">${esc(x.form)}</span>${x.mine ? '' : `<span class="chip dim">${esc(x.sides.map((k) => sides[k].name).join(', '))}</span>`}${x.fav && !fav ? '<span class="chip ok">в обраному</span>' : ''}</span><b>${esc(x.title)}</b>${x.note ? `<span class="about">${esc(x.note)}</span>` : ''}<small>${line(x.typeName, x.author, x.taken ? `взяли: ${x.taken}` : '', x.useful ? `корисно: ${x.useful}` : '', day(x.at))}</small></button>`;
+  // Органи й відділи — за фракціями, своя перша
+  const whoList = (f) => {
+    const { sides, factions } = UI.state.meta;
+    const mine = UI.facOf(UI.state.settings.side);
+    const keys = Object.keys(factions).sort((a, b) => (b === mine) - (a === mine));
+    return `${UI.opts([['mine', 'Для моєї посади']], f.who, 'Усі фракції')}${keys.map((k) => `<optgroup label="${esc(factions[k].name)}">${UI.opts(Object.entries(sides).filter(([, s]) => s.faction === k).map(([s, x]) => [s, x.name]), f.who)}</optgroup>`).join('')}`;
   };
+  /** Чий зразок: органи ДВВ — поіменно, відділи фракцій — назвою фракції (у них ті самі види документів). */
+  const whose = (list) => {
+    const { sides, factions } = UI.state.meta;
+    const facs = [...new Set(list.map((k) => sides[k].faction))];
+    if (facs.length > 3) return 'усі фракції';
+    return facs.map((x) => (x === 'dvv' || list.length === 1 ? list.filter((k) => sides[k].faction === x).map((k) => (x === 'dvv' ? sides[k].name : `${factions[x].name} · ${sides[k].name}`)).join(', ') : factions[x].name)).join(', ');
+  };
+  const filtered = (f) => Boolean(f.q || f.who || f.form || f.type || f.days);
+  const tile = (x, fav) => `<button class="card tile" data-id="${esc(x.id)}"><span class="row"><span class="chip">${esc(x.form)}</span>${x.mine ? '' : `<span class="chip dim">${esc(whose(x.sides))}</span>`}${x.fav && !fav ? '<span class="chip ok">в обраному</span>' : ''}</span><b>${esc(x.title)}</b>${x.note ? `<span class="about">${esc(x.note)}</span>` : ''}<small>${line(x.typeName, x.author, x.taken ? `взяли: ${x.taken}` : '', x.useful ? `корисно: ${x.useful}` : '', day(x.at))}</small></button>`;
   /** Пошук і списки; change(ключ) — після зміни фільтра. */
   function tools(root, f, change) {
     root.innerHTML = TOOLS;

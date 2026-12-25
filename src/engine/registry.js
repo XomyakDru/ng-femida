@@ -1,9 +1,9 @@
 // Кадровий реєстр: історія кожної людини за підписаними документами журналу та перевірка, чи сходяться записи.
 // Людина впізнається за записом у довіднику «Люди», а де документ його не зберігає — за паспортом або ім’ям.
-const { POS, REPRIMANDS, posTitle } = require('./positions');
+const { POS, SIDES, REPRIMANDS, posTitle } = require('./positions');
 const { HIRE, POSTS, postName, everyone } = require('./personnel');
 const { pairs } = require('./similar');
-const { normPassport, PASSPORT_RE, H, D, when } = require('./util');
+const { normPassport, PASSPORT_RE, H, D, when, day, money } = require('./util');
 
 const GAP = '……';
 const nameKey = (s) => String(s ?? '').toLowerCase().replace(/[’'ʼ`]/g, '\'').replace(/\s+/g, ' ').trim();
@@ -14,8 +14,10 @@ const sure = (f, ...keys) => keys.every((k) => known(f[k]));
 
 const LABEL = {
   hire: 'Прийняття на службу', appoint: 'Призначення', reprimand: 'Догана', remark: 'Усне зауваження', lift: 'Зняття стягнення', cancel: 'Скасування стягнення',
-  suspend: 'Відсторонення', dismiss: 'Звільнення', blacklist: 'Внесення до чорного списку', unblacklist: 'Виключення з чорного списку', award: 'Нагорода',
+  suspend: 'Відсторонення', dismiss: 'Звільнення', blacklist: 'Внесення до чорного списку', unblacklist: 'Виключення з чорного списку', award: 'Нагорода', fine: 'Штраф', leave: 'Відпустка',
 };
+// У фракціях стягнення діє 7 календарних днів (ст. 26 Трудового кодексу), у ДВВ — до зняття
+const WEEK = 7 * D;
 
 /** Кадрові події одного документа: who — номер у довіднику або { name, passport }. */
 const PICK = {
@@ -35,11 +37,22 @@ const PICK = {
   ukz_appoint: (f) => [f.action === 'dismiss' ? { who: f.person, kind: 'dismiss', note: known(f.ground) } : { who: f.person, kind: 'appoint', post: POS[f.position] ? posTitle(f.position) : '' }],
   roz_ka: (f) => [{ who: f.person, kind: 'appoint', post: POS[f.position]?.title ?? '' }],
   post: (f) => (f.kind === 'suspend' ? [{ who: f.person, kind: 'suspend', hours: f.hours ?? 72, note: `на ${f.hours ?? 72} год` }] : []),
+  // Фракції. Подання до керівника — ще не рішення, тож у реєстр не йде (див. asks нижче)
+  f_hire: (f) => everyone(f).map((r) => ({ who: r.person, kind: 'hire', post: POS[f.to]?.title ?? '', note: SIDES[f.unit]?.name ?? '' })),
+  f_rank: (f) => everyone(f).map((r) => ({ who: r.person, kind: 'appoint', label: f.action === 'down' ? 'Пониження' : 'Підвищення', post: POS[r.to]?.title ?? '', note: known(f.basis) })),
+  f_move: (f) => [{ appoint: { label: LABEL.appoint, post: f.post ? posTitle(f.post, { side: f.of }) : '' }, move: { label: 'Переведення', note: SIDES[f.unit]?.name ?? '' }, acting: { label: 'Т.в.о.', note: f.post ? `${posTitle(f.post, { side: f.of })}, ${f.days ?? 7} дн.` : '' }, free: { label: 'Увільнення з посади', clear: true, note: f.post ? posTitle(f.post, { side: f.of }) : '' } }[f.action]].filter(Boolean).map((x) => ({ who: f.person, kind: 'appoint', ...x })),
+  f_penalty: (f) => [{ who: f.person, kind: f.kind === 'remark' ? 'remark' : f.kind === 'fine' ? 'fine' : 'reprimand', level: f.kind, life: WEEK, from: known(f.post), note: [REPRIMANDS[f.kind]?.name ?? (f.sum ? money(f.sum) : ''), known(f.norm)].filter(Boolean).join(': ') }],
+  f_lift: (f) => [{ who: f.person, kind: f.action === 'cancel' ? 'cancel' : 'lift', level: f.kind, ref: known(f.repNo).replace(/^№\s*/, ''), note: f.action === 'cancel' ? 'за скаргою' : f.action === 'expire' ? 'строк дії минув' : REPRIMANDS[f.kind]?.name ?? '' }],
+  f_suspend: (f) => [{ who: f.person, kind: 'suspend', hours: f.hours ?? 48, from: known(f.post), note: `на ${f.hours ?? 48} год` }],
+  f_dismiss: (f) => everyone(f).map((r, i) => ({ who: r.person, kind: 'dismiss', from: i ? '' : known(f.post), note: known(f.ground), away: true })),
+  f_award: (f) => everyone(f).map((r) => ({ who: r.person, kind: 'award', note: { thanks: 'Подяка', letter: 'Грамота', badge: f.badge, money: r.sum ? `Премія ${money(r.sum)}` : 'Премія' }[f.kind] ?? '' })),
+  f_leave: (f) => [{ who: f.person, kind: 'leave', note: f.from && f.till ? `з ${day(f.from)} по ${day(f.till)}` : '' }],
   ukh: (f) => (f.kind === 'judge_suspend' ? [{ who: f.judgePerson, kind: 'suspend', hours: f.hours ?? 72, note: `на ${f.hours ?? 72} год` }] : []),
 };
 
 /** Документ іншої посадової особи, внесений вручну або з таблиці: одна кадрова подія однієї людини. */
-const KINDS = Object.keys(LABEL);
+const KINDS = Object.keys(LABEL).filter((k) => !['fine', 'leave'].includes(k));
+const asks = (d) => /^ПОДАННЯ/.test(d.heading?.[0] ?? '');
 const outsideMention = (o) => ({
   who: { name: o.name, passport: o.passport }, kind: o.kind, post: o.kind === 'hire' || o.kind === 'appoint' ? o.post ?? '' : '', from: o.kind === 'hire' || o.kind === 'appoint' ? '' : o.post ?? '',
   level: o.kind === 'remark' ? 'remark' : o.kind === 'reprimand' ? (REPRIMANDS[o.level] ? o.level : 'written') : o.level, hours: o.hours, days: o.days ?? 0, ref: o.ref ?? '',
@@ -48,18 +61,19 @@ const outsideMention = (o) => ({
 });
 
 /** Посада з реєстру назад у значення списку «Посада особи» форми (якщо таке є). */
-const postKey = (title) => {
+const postKey = (title, faction = '') => {
   if (!title) return '';
+  if (faction) return Object.keys(POS).find((k) => POS[k].faction === faction && POS[k].title === title) ?? '';
   const v = POSTS.find((x) => postName(x) === title) ?? HIRE.find((x) => hireName(x.v) === title)?.v;
   return v && POSTS.includes(v) ? v : '';
 };
 
 /**
  * docs — підписані документи органу; people — довідник; me(side) — профіль власника (для «me:…»); at — зараз;
- * outside — документи інших посадових осіб (див. outsideMention).
+ * outside — документи інших посадових осіб (див. outsideMention); faction — фракція підрозділу, у ДВВ — порожньо.
  * Повертає { rows, audit, persons: Map(ключ → { ...рядок, history, audit }) }.
  */
-function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.now(), outside = [] }) {
+function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.now(), outside = [], faction = '' }) {
   // «me:орган» у підписаному документі — той персонаж, що підписував (meAs), а не теперішній
   const freeze = (v, id, as, depth = 0) => {
     if (v === id) return { name: as.name, passport: as.passport };
@@ -83,7 +97,7 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
   const found = [];
   for (const d of docs) {
     let list = [];
-    try { list = PICK[d.type]?.(d.fields ?? {}) ?? []; } catch { list = []; }
+    try { list = asks(d) ? [] : PICK[d.type]?.(d.fields ?? {}) ?? []; } catch { list = []; }
     for (const e of list) found.push({ ...e, doc: d });
   }
   for (const o of outside) if (KINDS.includes(o.kind) && Number.isFinite(o.date)) found.push(outsideMention(o));
@@ -131,27 +145,29 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
     const s = { post: '', seen: '', ever: false, serving: false, gone: null, active: [], suspended: 0, black: null };
     x.history = x.mentions.map((m) => {
       const { doc: d } = m;
-      const row = { docId: d.id, ext: d.ext ?? null, signer: d.ext ? d.signer : '', regNo: d.regNo || (d.ext ? 'без номера' : ''), date: d.publishedAt, kind: m.kind, label: LABEL[m.kind], text: [m.post, m.from && m.kind !== 'appoint' ? `посада: ${m.from}` : '', m.note].filter(Boolean).join(' · '), annulled: d.status === 'annulled' };
+      const row = { docId: d.id, ext: d.ext ?? null, signer: d.ext ? d.signer : '', regNo: d.regNo || (d.ext ? 'без номера' : ''), date: d.publishedAt, kind: m.kind, label: m.label ?? LABEL[m.kind], text: [m.post, m.from && m.kind !== 'appoint' ? `посада: ${m.from}` : '', m.note].filter(Boolean).join(' · '), annulled: d.status === 'annulled' };
       if (row.annulled) return row;
       const t = d.publishedAt;
       const tag = `${row.label} ${row.regNo}`;
       if (m.from) s.seen = m.from;
+      s.active = s.active.filter((r) => !r.until || r.until > t);
       switch (m.kind) {
         case 'hire':
         case 'appoint':
           if (s.black && (s.black.until === null || t < s.black.until)) issue(m, `${tag}: на той момент особа була в чорному списку (${s.black.regNo}).`);
-          Object.assign(s, { post: m.post || s.post, ever: true, serving: true, gone: null });
+          Object.assign(s, { post: m.clear ? '' : m.post || s.post, ever: true, serving: true, gone: null });
           break;
         case 'reprimand': {
           const prev = s.active.filter((r) => r.level !== 'remark');
-          if (prev.length) {
+          // У фракціях догани накопичуються до 3/3, тож друга поспіль — не помилка
+          if (prev.length && !m.life) {
             const points = s.active.reduce((n, r) => n + (REPRIMANDS[r.level]?.points ?? 0), 0);
             issue(m, `${tag}: оголошена, коли ще не знята догана ${prev.at(-1).regNo}.${m.had !== undefined && Math.min(3, points) !== m.had ? ` У документі вказано балів: ${m.had}, за журналом: ${points}.` : ''}`);
           }
-          s.active.push({ level: m.level, regNo: row.regNo, docId: d.id, ext: d.ext ?? null });
+          s.active.push({ level: m.level, regNo: row.regNo, docId: d.id, ext: d.ext ?? null, until: m.life ? t + m.life : null });
           break;
         }
-        case 'remark': s.active.push({ level: 'remark', regNo: row.regNo, docId: d.id, ext: d.ext ?? null }); break;
+        case 'remark': s.active.push({ level: 'remark', regNo: row.regNo, docId: d.id, ext: d.ext ?? null, until: m.life ? t + m.life : null }); break;
         case 'lift':
         case 'cancel': {
           // Спершу — стягнення з номером, указаним у документі, далі — того самого виду, далі — останнє
@@ -162,7 +178,8 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
         }
         case 'suspend': s.suspended = Math.max(s.suspended, t + (Number(m.hours) || 72) * H); break;
         case 'dismiss':
-          if (!s.ever) issue(m, `${tag}: у журналі немає прийняття чи призначення цієї особи. Можливо, її прийняли ще до ведення журналу.`);
+          // Приймає на службу кадровий підрозділ — у журналі свого відділу цього запису може й не бути
+          if (!s.ever && !m.away) issue(m, `${tag}: у журналі немає прийняття чи призначення цієї особи. Можливо, її прийняли ще до ведення журналу.`);
           else if (s.gone) issue(m, `${tag}: особу вже звільнено документом ${s.gone}.`);
           Object.assign(s, { serving: false, gone: row.regNo, suspended: 0 });
           break;
@@ -175,15 +192,16 @@ function buildRegistry({ docs: signed, people = [], me = () => null, at = Date.n
       }
       return row;
     });
+    s.active = s.active.filter((r) => !r.until || r.until > at);
     const reprimands = s.active.filter((r) => r.level !== 'remark');
     const points = s.active.reduce((n, r) => n + (REPRIMANDS[r.level]?.points ?? 0), 0);
-    if (points >= 3 && !s.gone) issue(null, `Накопичено ${points}/3 балів стягнень, звільнення в журналі немає.`, { type: 'hr_dismiss', label: 'Звільнити', ground: 'Накопичення трьох доган (3/3)' });
+    if (points >= 3 && !s.gone) issue(null, `Накопичено ${points}/3 балів стягнень, звільнення в журналі немає.`, faction ? { type: 'f_dismiss', label: 'Звільнити', ground: 'Накопичення трьох доган, 3/3 (ст. 12 Трудового кодексу)' } : { type: 'hr_dismiss', label: 'Звільнити', ground: 'Накопичення трьох доган (3/3)' });
     if (!x.passport) issue(null, 'Не вказано номер паспорта. Допишіть його в довіднику «Люди» або в наступних документах.', { passport: true });
     const black = s.black && (s.black.until === null || at < s.black.until) ? { regNo: s.black.regNo, docId: s.black.docId, until: s.black.until } : null;
     Object.assign(x, {
       position: s.gone ? '' : s.post || s.seen, lastPosition: s.post || s.seen, state: s.gone ? 'dismissed' : s.serving ? 'serving' : '',
       dismissedBy: s.gone, reprimands: reprimands.map(({ regNo, docId, ext, level }) => ({ regNo, docId, ext, level, name: REPRIMANDS[level]?.name ?? '' })), points,
-      postKey: postKey(s.gone ? '' : s.post || s.seen),
+      postKey: postKey(s.gone ? '' : s.post || s.seen, faction),
       suspendedUntil: s.suspended > at ? s.suspended : null, blacklisted: black,
       events: x.history.filter((h) => !h.annulled).length, last: x.history.at(-1)?.date ?? null,
     });

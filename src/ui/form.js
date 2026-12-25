@@ -140,7 +140,10 @@
   // ───────── людина ─────────
   UI.personModal = async (p = null, positions = null) => {
     const { positions: all, ministries } = UI.state.meta;
-    const list = [...all.filter((x) => !positions || positions.includes(x.k)).map((x) => [x.k, x.title]), ...(positions ? [] : [['other', 'Інша посада — вписати']])];
+    // Посади своєї фракції; у ДВВ — усіх його органів
+    const fac = UI.facOf(UI.state.settings.side);
+    const own = all.filter((x) => (x.faction ?? 'dvv') === fac || x.k === p?.position);
+    const list = [...(positions ? all.filter((x) => positions.includes(x.k)) : own).map((x) => [x.k, x.title]), ...(positions ? [] : [['other', 'Інша посада — вписати']])];
     let id = null;
     await UI.modal({
       title: p ? 'Змінити дані' : 'Нова людина',

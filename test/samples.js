@@ -77,7 +77,7 @@ const own = { title: 'Про порядок', points: 'Перший пункт.\
 add(PM, 'ukz', own, { ...own, basis: 'Відповідно до статті 8 Конституції штату NG,', points: 'Розділ I\n1.1. Перше\n1.2. Друге' });
 add(PM, 'ukz_appoint', { action: 'appoint', person: 'p3', position: 'udo_head', basis: 'за результатами відбору' }, { action: 'appoint', person: 'p3', position: 'min_mf' }, { action: 'dismiss', person: 'p6', ground: 'За власною заявою' }, { action: 'dismiss', person: 'p5' });
 add(PM, 'ukz_heads', { org: 'sbu', candidate: man, rating: '95 балів', vote: '30 голосів «за»' });
-add(PM, 'ukz_pardon', { convict: man, verdict: 'ВИР-004', articles: [{ article: 'ст. 5 КК' }, { article: 'ст. 9 КК' }], kind: 'Заміна покарання більш м’яким', details: 'штраф' });
+add(['pm'], 'ukz_pardon', { convict: man, asked: NOW - 24 * H, verdict: 'ВИР-004', articles: [{ article: 'ст. 5 КК' }, { article: 'ст. 9 КК' }], motive: 'Зразкова поведінка після звільнення та допомога громаді', served: true, clear: true });
 add(PM, 'ukz_regime', { regime: 'vs', grounds: ['Збройна агресія', 'Масові заворушення'], groundsText: 'напад', territory: 'уся територія штату NG', days: 3, restrictions: ['Заборона масових зібрань'], bodies: ['НПУ', 'НГУ'] }, { regime: 'ns', grounds: ['Терористична загроза'], territory: 'Los Santos', days: 1, bodies: ['СБУ'] });
 add(PM, 'ukz_regime_change', { action: 'extend', regime: 'vs', decree: 'УКЗ-002', days: 2, reason: 'загроза зберігається' }, { action: 'cancel', regime: 'vs', decree: 'УКЗ-002', reason: 'загрозу усунено' });
 add(PM, 'ukz_bonus', { ...Object.fromEntries(['dvv', 'npu', 'sbu', 'dbr', 'ngu', 'dvk', 'emd'].map((k, i) => [`fund_${k}`, 1000000 + i])), tier_junior: 1000, tier_officer: 2000, tier_head: 3000, tier_deputy: 4000, tier_top: 50000 });

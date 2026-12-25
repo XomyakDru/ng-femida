@@ -199,7 +199,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   };
   const optionsOf = (payload) => ({ layout: payload.layout, override: payload.override });
   const everyone = () => [
-    ...store.list('people'), ...Object.values(settings().profiles), ...Object.values(settings().cast).flat(), ...citizens([store.list('cases'), store.list('pcases')]), ...store.list('docs').map((d) => ({ name: d.signerName })),
+    ...store.list('people'), ...Object.values(settings().profiles), ...Object.values(settings().cast).flat(), ...citizens([store.list('cases'), store.list('pcases'), store.list('folders').map((x) => x.f)]), ...store.list('docs').map((d) => ({ name: d.signerName })),
   ];
   // Помилка для звіту: без імен, пошти, посилань і шляхів
   const scrubError = (text) => scrub(hide(everyone())(String(text ?? '')));
@@ -208,7 +208,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
   });
 
   // ---------- кадровий реєстр і таблиці ----------
-  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now(), outside: sideRows('outside') });
+  const staff = () => buildRegistry({ docs: sideRows('docs'), people: store.list('people'), me: (side) => settings().profiles[side] ?? null, at: now(), outside: sideRows('outside'), faction: FACTIONS[SIDES[settings().side]?.faction]?.organ ? SIDES[settings().side].faction : '' });
   // Таблиця з файлу: UTF-8 (Google Таблиці, «CSV UTF-8» в Excel) або windows-1251 (звичайний «CSV» в українському Excel)
   const decode = (buf) => {
     try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1251').decode(buf); }

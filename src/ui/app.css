@@ -391,8 +391,9 @@ details.more > div { padding: 0 15px 2px; }
 .embed footer { margin-top: 11px; color: var(--ink-3); font-size: 11.5px; }
 
 /* Дошка справ */
-.board { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 26px; padding-bottom: 8px; overflow-x: auto; }
-.col { flex: 1 0 236px; min-width: 0; display: grid; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 17px; background: rgba(4, 7, 18, 0.28); transition: border-color 0.12s, background 0.12s; }
+.board { display: flex; gap: 12px; align-items: stretch; margin-bottom: 26px; padding-bottom: 8px; overflow-x: auto; }
+/* Колонки однієї висоти: порожня — теж місце, куди можна кинути картку */
+.col { flex: 1 0 236px; min-width: 0; min-height: min(46vh, 420px); display: flex; flex-direction: column; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 17px; background: rgba(4, 7, 18, 0.28); transition: border-color 0.12s, background 0.12s; }
 .col > header { display: flex; align-items: center; justify-content: space-between; padding: 1px 5px 3px; color: var(--ink-2); }
 .col > header b { font: 500 13px var(--head); }
 .col > header i { font: 500 12px var(--code); color: var(--ink-3); }

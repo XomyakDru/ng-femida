@@ -134,7 +134,8 @@
       let start = null;
       let ghost = null;
       let moved = false;
-      const over = (e) => document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest?.('.col')).find(Boolean) ?? null;
+      // Колонка — за місцем уздовж дошки: у порожню чи коротку можна кинути картку будь-де під її назвою
+      const over = (e) => (e.clientY < card.closest('.board').getBoundingClientRect().top - 24 ? null : $$('.col', root).find((c) => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right; }) ?? null);
       const clear = () => { UI.dragging = false; ghost?.remove(); ghost = null; start = null; card.classList.remove('lift'); for (const c of $$('.col.drop', root)) c.classList.remove('drop'); };
       card.onpointerdown = (e) => { if (e.button === 0) { start = [e.clientX, e.clientY]; moved = false; } };
       card.onpointermove = (e) => {

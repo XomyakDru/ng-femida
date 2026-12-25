@@ -778,7 +778,8 @@ async function factionPass(sys) {
   await page.mouse.move(ax, ay);
   await page.mouse.down();
   await page.mouse.move((ax + bx) / 2, (ay + by) / 2, { steps: 4 });
-  await page.mouse.move(bx, by + 10, { steps: 4 });
+  // Колонка порожня: картку кидають посередині неї, а не на назву
+  await page.mouse.move(bx, by + 150, { steps: 4 });
   await shot('44-board-drag');
   await page.mouse.up();
   await until(`document.querySelector('.col[data-stage=court] [data-drag="${folder.id}"]')`, 'справа в іншій колонці');

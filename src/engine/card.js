@@ -1,4 +1,4 @@
-// Картка документа чи справи: та сама у стрічці каналу застосунку й у Discord (вбудоване повідомлення з кольором фракції).
+// Картка документа чи справи: та сама у стрічці каналу застосунку, на картинці для Discord (ui/post.js) і в готовому повідомленні.
 // Повний текст — на бланку, картка показує головне: вид, номер, кого й чого стосується, докази, хто підписав.
 const { SIDES, FACTIONS } = require('./positions');
 const { shown } = require('./fields');
@@ -70,21 +70,21 @@ function folderCard(row) {
   return { author: authorOf(row.side), brand: SIDES[row.side]?.faction ?? '', color: def.end.includes(row.stage) ? '#7b8499' : colorOf(row.side), kind: def.one, no: row.no, title: cut(row.title, 240), rows, sign: '', code: '', at: row.updatedAt ?? row.createdAt, gone: '' };
 }
 
-// ───────── Discord ─────────
-// Текст людини в картці — звичайний: без випадкового курсиву, заголовків і згадок; посилання лишаються
-const plain = (s) => String(s ?? '').split(/(https?:\/\/\S+)/).map((x, i) => (i % 2 ? x : x.replace(/([\\*_~`|>#])/g, '\\$1'))).join('');
+// ───────── повідомлення ─────────
+const LIMIT = 2000;
+// Текст людини — звичайний: без випадкового курсиву й закреслення; посилання лишаються
+const plain = (s) => String(s ?? '').split(/(https?:\/\/\S+)/).map((x, i) => (i % 2 ? x : x.replace(/([\\*_~`|])/g, '\\$1'))).join('');
+/** Дата, яку Discord показує кожному в його поясі. */
 const stamp = (r) => `<t:${Math.floor(r.at / 1000)}:${r.day ? 'D' : 'f'}>`;
-/** Картка → embed Discord; image — назва прикріпленого аркуша. Межі Discord: 25 полів, 1024 знаки в полі, 6000 разом. */
-function toEmbed(card, image = '') {
-  let left = 3600;
-  const value = (r) => { const v = (r.at ? stamp(r) : plain(r.value)).slice(0, Math.max(60, Math.min(1000, left))); left -= v.length; return v; };
-  return {
-    author: { name: card.author.slice(0, 200) }, title: `${card.gone ? '✖ ' : ''}${card.kind} № ${card.no}`.slice(0, 250), color: parseInt(card.color.slice(1), 16),
-    description: [card.title && `**${plain(card.title)}**`, card.gone && plain(card.gone)].filter(Boolean).join('\n').slice(0, 1500) || undefined,
-    fields: card.rows.filter((r) => r.at || String(r.value ?? '').trim()).slice(0, 20).map((r) => ({ name: r.name.slice(0, 200), value: value(r), inline: Boolean(r.short) })),
-    footer: card.sign || card.code ? { text: [card.sign, card.code && `код ${card.code}`].filter(Boolean).join(' · ').slice(0, 1000) } : undefined,
-    timestamp: new Date(card.at).toISOString(), image: image ? { url: `attachment://${image}` } : undefined,
-  };
+/** Готове повідомлення для Discord: те саме, що на картинці, словами. Вміщується в межу 2000 знаків. */
+function toText(card) {
+  const head = [`**${card.kind} № ${card.no}**`, card.title && `**${plain(card.title)}**`, card.gone && plain(card.gone)].filter(Boolean);
+  const tail = [card.sign, card.code && `код ${card.code}`].filter(Boolean).join(' · ');
+  const rows = card.rows.filter((r) => r.at || String(r.value ?? '').trim()).map((r) => `${r.name}: ${r.at ? stamp(r) : plain(r.value).replace(/\s*\n\s*/g, '; ')}`);
+  const text = (n) => [...head, '', ...rows.slice(0, n), ...(tail ? ['', tail] : [])].join('\n').trim();
+  let n = rows.length;
+  while (n && text(n).length > LIMIT) n -= 1;
+  return text(n).slice(0, LIMIT);
 }
 
-module.exports = { docCard, folderCard, toEmbed, authorOf };
+module.exports = { docCard, folderCard, toText, authorOf };

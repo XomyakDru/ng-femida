@@ -16,13 +16,11 @@
 
   // Канали відділу — у меню, як у Discord: робота, потім накази й кадри
   const channelNav = (page, arg) => {
-    const { channels, folders, meta, mirror, targets } = UI.state;
+    const { channels, folders, meta } = UI.state;
     const on = page === 'channel' ? arg.key : page === 'folder' ? channels.find((c) => c.folder && folders.find((x) => x.id === arg.id)?.kind === c.folder)?.key : '';
     const row = (c) => {
       const open = c.folder ? folders.filter((x) => x.kind === c.folder && !meta.folders[c.folder].end.includes(x.stage)).length : 0;
-      const live = targets.some((t) => t.channel === c.key && t.auto && t.ready);
-      const bad = mirror.some((r) => r.state === 'failed' && c.targets.includes(r.target));
-      return `<button class="nav ch${on === c.key ? ' on' : ''}" data-ch="${esc(c.key)}" title="${esc(live ? 'Дублюється в Discord' : c.name)}">${UI.icon(c.folder ? c.icon : 'hash')}<span>${esc(c.name)}</span>${bad ? '<u class="bad"></u>' : live ? '<u></u>' : ''}${open ? `<i>${open}</i>` : ''}</button>`;
+      return `<button class="nav ch${on === c.key ? ' on' : ''}" data-ch="${esc(c.key)}" title="${esc(c.link ? `# ${c.name}: є посилання на Discord` : `# ${c.name}`)}">${UI.icon(c.folder ? c.icon : 'hash')}<span>${esc(c.name)}</span>${c.link ? '<u></u>' : ''}${open ? `<i>${open}</i>` : ''}</button>`;
     };
     const block = (name, list) => (list.length ? `<h6>${name}</h6>${list.map(row).join('')}` : '');
     return block('Канали', channels.filter((c) => !c.staff)) + block('Накази й кадри', channels.filter((c) => c.staff));
@@ -88,11 +86,7 @@
   window.addEventListener('unhandledrejection', (e) => UI.toast(`Щось пішло не так: ${e.reason?.message ?? e.reason}`, { bad: true }));
 
   // Заплановане надіслано чи пропущено — список на сторінці оновлюється сам
-  // …і повідомлення каналу дійшло до Discord чи ні
-  window.femida.on('jobs', () => {
-    if (now[0] === 'doc') UI.mailRow(root, now[1]);
-    else if (['publish', 'channel', 'folder'].includes(now[0]) && !$('.veil') && !UI.dragging) UI.redraw();
-  });
+  window.femida.on('jobs', () => { if (now[0] === 'publish' && !$('.veil')) UI.redraw(); });
   // Прийшов новий пакет правил: назви й посилання в каталозі та налаштуваннях
   window.femida.on('rules', () => { if (['create', 'settings'].includes(now[0]) && !$('.veil')) UI.redraw(); });
   window.femida.on('open', (id) => { if (!$('.veil')) UI.go('doc', { id }); });

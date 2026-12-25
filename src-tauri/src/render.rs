@@ -10,15 +10,18 @@ use crate::{only, state, Res};
 
 const W: f64 = 794.0;
 const H: f64 = 1123.0;
+/// Картинка для Discord (post.js): картка документа поруч з аркушем.
+const POST: (f64, f64) = (1200.0, 750.0);
 const SCALE: f64 = 2.0;
 const TIMEOUT: Duration = Duration::from_secs(30);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// kind: png | pdf → список base64 (PNG — по аркушу, PDF — один файл).
+/// kind: png | pdf → список base64 (PNG — по аркушу, PDF — один файл). doc.post — картинка для Discord замість бланка.
 #[tauri::command]
 pub async fn render(window: WebviewWindow, app: AppHandle, kind: String, doc: Value) -> Res<Vec<String>> {
     only(&window, "core")?;
     let label = format!("sheet-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let size = if doc.get("post").is_some_and(|p| p.is_object()) { POST } else { (W, H) };
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     state(&app).sheets.lock().unwrap().insert(format!("{label}:ready"), ready_tx);
     let (drawn_tx, drawn_rx) = tokio::sync::oneshot::channel();
@@ -26,7 +29,7 @@ pub async fn render(window: WebviewWindow, app: AppHandle, kind: String, doc: Va
     // Вікно поза екраном: невидимі вікна WebView2 не малює, а це людина не побачить
     let sheet = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("sheet.html".into()))
         .title("Бланк")
-        .inner_size(W, H)
+        .inner_size(size.0, size.1)
         .position(-32000.0, -32000.0)
         .decorations(false)
         .skip_taskbar(true)
@@ -45,7 +48,7 @@ pub async fn render(window: WebviewWindow, app: AppHandle, kind: String, doc: Va
     };
     let out = tokio::time::timeout(TIMEOUT, async {
         ready_rx.await.map_err(|_| "бланк не відкрився".to_string())?;
-        engine::prepare(&sheet).await?;
+        engine::prepare(&sheet, size).await?;
         sheet.emit_to(&label, "draw", &doc).map_err(|e| e.to_string())?;
         let drawn: Value = drawn_rx.await.map_err(|_| "бланк не сформувався".to_string())?;
         let ys: Vec<f64> = drawn["ys"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
@@ -57,7 +60,7 @@ pub async fn render(window: WebviewWindow, app: AppHandle, kind: String, doc: Va
         }
         let mut pages = vec![];
         for y in ys {
-            pages.push(engine::png(&sheet, y).await?);
+            pages.push(engine::png(&sheet, y, size).await?);
         }
         Ok(pages)
     })
@@ -97,16 +100,16 @@ pub fn sheet_drawn(window: WebviewWindow, app: AppHandle, ys: Vec<f64>) -> Res<(
 /// Знімки рушієм Windows (WebView2) через протокол DevTools: PNG і справжній PDF з текстом.
 #[cfg(windows)]
 mod engine {
-    use super::{Res, H, SCALE, W};
+    use super::{Res, SCALE};
     use serde_json::{json, Value};
     use tauri::WebviewWindow;
 
-    pub async fn prepare(sheet: &WebviewWindow) -> Res<()> {
+    pub async fn prepare(sheet: &WebviewWindow, (w, h): (f64, f64)) -> Res<()> {
         // Масштаб екрана Windows (125 %, 150 %) не має міняти розмір знімка: рівно 1588×2246 за SCALE = 2
-        cdp(sheet, "Emulation.setDeviceMetricsOverride", json!({ "width": W, "height": H, "deviceScaleFactor": 1, "mobile": false })).await.map(|_| ())
+        cdp(sheet, "Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false })).await.map(|_| ())
     }
-    pub async fn png(sheet: &WebviewWindow, y: f64) -> Res<String> {
-        let r = cdp(sheet, "Page.captureScreenshot", json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": 0, "y": y, "width": W, "height": H, "scale": SCALE } })).await?;
+    pub async fn png(sheet: &WebviewWindow, y: f64, (w, h): (f64, f64)) -> Res<String> {
+        let r = cdp(sheet, "Page.captureScreenshot", json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": 0, "y": y, "width": w, "height": h, "scale": SCALE } })).await?;
         Ok(r["data"].as_str().unwrap_or_default().to_string())
     }
     pub async fn pdf(sheet: &WebviewWindow, _ys: &[f64]) -> Res<String> {
@@ -157,22 +160,22 @@ mod engine {
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     use tauri::WebviewWindow;
 
-    pub async fn prepare(_sheet: &WebviewWindow) -> Res<()> {
+    pub async fn prepare(_sheet: &WebviewWindow, _size: (f64, f64)) -> Res<()> {
         Ok(())
     }
-    pub async fn png(sheet: &WebviewWindow, y: f64) -> Res<String> {
-        Ok(B64.encode(shot(sheet, y).await?))
+    pub async fn png(sheet: &WebviewWindow, y: f64, size: (f64, f64)) -> Res<String> {
+        Ok(B64.encode(shot(sheet, y, size).await?))
     }
     pub async fn pdf(sheet: &WebviewWindow, ys: &[f64]) -> Res<String> {
         let mut pages = vec![];
         for &y in ys {
-            pages.push(shot(sheet, y).await?);
+            pages.push(shot(sheet, y, (W, H)).await?);
         }
         Ok(B64.encode(super::pdf_of(&pages)?))
     }
 
-    /// PNG рівно 1588×2246 одного аркуша, що починається з y.
-    async fn shot(sheet: &WebviewWindow, y: f64) -> Res<Vec<u8>> {
+    /// PNG одного аркуша, що починається з y: рівно вдвічі більший за size.
+    async fn shot(sheet: &WebviewWindow, y: f64, (w, h): (f64, f64)) -> Res<Vec<u8>> {
         sheet.eval(format!("window.scrollTo(0, {y})")).map_err(|e| e.to_string())?;
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         let (tx, rx) = tokio::sync::oneshot::channel::<Res<Vec<u8>>>();
@@ -188,8 +191,8 @@ mod engine {
                 let view: &WKWebView = &*(pw.inner() as *const WKWebView);
                 let mtm = objc2::MainThreadMarker::new_unchecked();
                 let conf = WKSnapshotConfiguration::new(mtm);
-                conf.setRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
-                conf.setSnapshotWidth(Some(&NSNumber::new_f64(W * SCALE)));
+                conf.setRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h)));
+                conf.setSnapshotWidth(Some(&NSNumber::new_f64(w * SCALE)));
                 let done = RcBlock::new(move |img: *mut NSImage, err: *mut NSError| {
                     let r = (|| -> Res<Vec<u8>> {
                         if !err.is_null() {
@@ -209,7 +212,7 @@ mod engine {
             })
             .map_err(|e| e.to_string())?;
         let raw = rx.await.map_err(|_| "рушій не відповів".to_string())??;
-        super::exact(&raw)
+        super::exact(&raw, (w, h))
     }
 }
 
@@ -217,10 +220,10 @@ mod engine {
 mod engine {
     use super::Res;
     use tauri::WebviewWindow;
-    pub async fn prepare(_sheet: &WebviewWindow) -> Res<()> {
+    pub async fn prepare(_sheet: &WebviewWindow, _size: (f64, f64)) -> Res<()> {
         Ok(())
     }
-    pub async fn png(_sheet: &WebviewWindow, _y: f64) -> Res<String> {
+    pub async fn png(_sheet: &WebviewWindow, _y: f64, _size: (f64, f64)) -> Res<String> {
         Err("PNG і PDF — лише у Windows і macOS".into())
     }
     pub async fn pdf(_sheet: &WebviewWindow, _ys: &[f64]) -> Res<String> {
@@ -228,10 +231,10 @@ mod engine {
     }
 }
 
-/// Знімок рівно 1588×2246: на Retina-екрані рушій дає вдвічі більше пікселів.
+/// Знімок рівно вдвічі більший за size (бланк — 1588×2246): на Retina-екрані рушій дає вдвічі більше пікселів.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn exact(png: &[u8]) -> Res<Vec<u8>> {
-    let (w, h) = ((W * SCALE) as u32, (H * SCALE) as u32);
+fn exact(png: &[u8], size: (f64, f64)) -> Res<Vec<u8>> {
+    let (w, h) = ((size.0 * SCALE) as u32, (size.1 * SCALE) as u32);
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     if img.width() == w && img.height() == h {
         return Ok(png.to_vec());
@@ -289,7 +292,7 @@ mod tests {
         let mut png = std::io::Cursor::new(vec![]);
         image::DynamicImage::ImageRgb8(img).write_to(&mut png, image::ImageFormat::Png).unwrap();
         let png = png.into_inner();
-        assert_eq!(super::exact(&png).unwrap().len(), png.len());
+        assert_eq!(super::exact(&png, (super::W, super::H)).unwrap().len(), png.len());
         let pdf = super::pdf_of(&[png.clone(), png]).unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.starts_with("%PDF-1.4"));

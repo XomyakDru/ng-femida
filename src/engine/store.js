@@ -8,9 +8,10 @@ const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
 const { SIDES, MINISTRIES } = require('./positions');
 const { KINDS } = require('./folders');
+const { isChannel } = require('./targets');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders', 'outbox'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -45,7 +46,8 @@ const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),
   // recent — у яких органах і відділах працювали останніми: для перемикача в меню
-  settings: { side: null, recent: [], phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
+  // post — чи копіювати картинку для Discord одразу після підписання (null — якщо канал має посилання)
+  settings: { side: null, recent: [], post: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
   // Вхід у бібліотеку зразків, зашифрований
   library: '',
   // Пакет правил, як його підписав власник (див. engine/rules.js): працює й без інтернету; off — id пакета, від якого відмовилися
@@ -66,19 +68,13 @@ function revive(raw) {
   // Старий формат — data URL у самому JSON, новий — лише вид файлу (png | jpeg | webp)
   out.assets = Object.fromEntries(Object.entries(isObject(raw.assets) ? raw.assets : {}).filter(([k, v]) => typeof v === 'string' && (IMAGE.test(v) || (Object.hasOwn(EXT, v) && KEY.test(k)))));
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
-  const snow = (v) => (/^\d{15,22}$/.test(v ?? '') ? v : '');
-  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types)).map((t) => ({
-    ...t, auto: t.auto === true, channel: typeof t.channel === 'string' && ID.test(t.channel) ? t.channel : '', forum: typeof t.forum === 'boolean' ? t.forum : null,
-    threads: Object.fromEntries(Object.entries(isObject(t.threads) ? t.threads : {}).filter(([k, v]) => ID.test(k) && snow(v))),
-  }));
-  // Черга дублювання в Discord: незавершене під час закриття людина перевіряє сама
-  out.outbox = out.outbox.filter((x) => typeof x.target === 'string' && (typeof x.doc === 'string' || typeof x.folder === 'string' || (isObject(x.wipe) && snow(x.wipe.msg))) && Number.isFinite(x.at) && ['wait', 'sending', 'failed'].includes(x.state))
-    .map((x) => (x.wipe ? { ...x, wipe: { msg: snow(x.wipe.msg), thread: snow(x.wipe.thread) }, no: typeof x.no === 'string' ? x.no : '' } : x));
+  // channel — канал відділу, який це місце відкриває (engine/channels.js)
+  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types)).map((t) => ({ ...t, channel: typeof t.channel === 'string' && ID.test(t.channel) ? t.channel : '' }));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
-  // Справи підрозділів фракцій: лише відомі види й етапи; позначки Discord — номери повідомлення й гілки
-  const mail = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(([k, x]) => ID.test(k) && isObject(x) && snow(x.msg)).map(([k, x]) => [k, { msg: x.msg, thread: snow(x.thread) }]));
+  // Справи підрозділів фракцій: лише відомі види й етапи; link — гілка справи в Discord, posted — якою справу туди скопійовано востаннє
+  const post = (p) => (isObject(p) && Number.isFinite(p.at) ? { at: p.at, stage: String(p.stage ?? ''), n: Number(p.n) || 0 } : null);
   out.folders = out.folders.filter((x) => SIDES[x.side] && Object.hasOwn(KINDS, String(x.kind)) && KINDS[x.kind].stages.some(([k]) => k === x.stage) && typeof x.no === 'string')
-    .map((x) => ({ ...x, title: typeof x.title === 'string' ? x.title : '', f: isObject(x.f) ? x.f : {}, due: Number.isFinite(x.due) ? x.due : null, sent: mail(x.sent), docs: Array.isArray(x.docs) ? x.docs.filter((d) => typeof d === 'string' && ID.test(d)) : [], log: Array.isArray(x.log) ? x.log.filter((l) => isObject(l) && Number.isFinite(l.at) && typeof l.text === 'string').slice(-200) : [] }));
+    .map((x) => ({ ...x, title: typeof x.title === 'string' ? x.title : '', f: isObject(x.f) ? x.f : {}, due: Number.isFinite(x.due) ? x.due : null, link: isChannel(x.link) ? x.link : '', posted: post(x.posted), docs: Array.isArray(x.docs) ? x.docs.filter((d) => typeof d === 'string' && ID.test(d)) : [], log: Array.isArray(x.log) ? x.log.filter((l) => isObject(l) && Number.isFinite(l.at) && typeof l.text === 'string').slice(-200) : [] }));
   // Документи інших посадових осіб: лише записи з органом, подією, ім’ям і датою
   out.outside = out.outside.filter((o) => Object.hasOwn(SIDES, o.side ?? '') && typeof o.kind === 'string' && typeof o.name === 'string' && o.name && Number.isFinite(o.date));
   out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
@@ -88,7 +84,7 @@ function revive(raw) {
   out.layouts = Object.fromEntries(Object.entries(isObject(raw.layouts) ? raw.layouts : {}).map(([k, v]) => [k, cleanLayout(v)]).filter(([, v]) => v));
   const s = raw.settings;
   out.settings = {
-    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null, recent: [...new Set(Array.isArray(s.recent) ? s.recent : [])].filter((k) => typeof k === 'string' && Object.hasOwn(SIDES, k)).slice(0, 10),
+    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null, recent: [...new Set(Array.isArray(s.recent) ? s.recent : [])].filter((k) => typeof k === 'string' && Object.hasOwn(SIDES, k)).slice(0, 10), post: typeof s.post === 'boolean' ? s.post : null,
     phrase: typeof s.phrase === 'string' ? s.phrase : PHRASE, verify: s.verify !== false, exportDir: typeof s.exportDir === 'string' ? s.exportDir : '', autostart: s.autostart === true,
     profiles: profiles(s.profiles), cast: cast(s.cast),
   };

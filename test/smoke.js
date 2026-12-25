@@ -9,7 +9,6 @@ const { people, samples } = require('./samples');
 const { fakeCloud } = require('./fake-cloud');
 const { SIDES } = require('../src/engine/positions');
 const factions = require('./faction-samples');
-const { fakeDiscord } = require('./fake-discord');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -543,16 +542,12 @@ async function run() {
   await js("await UI.go('publish')");
   await shot('13-publish-empty');
   const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
-  for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) {
-    await click('[data-new]');
-    if (name.includes('ДВВ')) await shot('13-target-own');
-    await fill('.box [name=kind]', 'webhook');
-    await fill('.box [name=name]', name);
-    await fill('.box [name=url]', url);
-    if (name.includes('ДВВ')) await shot('14-target');
-    await click('.box [data-ok]');
-    await until(`!document.querySelector('.box') && document.querySelector('.main').textContent.includes(${JSON.stringify(name)})`, name);
-  }
+  // Нових вебхуків застосунок не пропонує, а налаштовані в попередніх версіях працюють далі
+  await click('[data-new]');
+  assert.deepEqual(await js("return [...document.querySelectorAll('.box [name=kind] option')].map((o) => o.value)"), ['discord', 'forum']);
+  await shot('13-target-own');
+  await click('.box [data-no]');
+  for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) await call('saveTarget', { kind: 'webhook', name, url, text: '**{вид} № {номер}**\n{назва}', types: [], on: true });
   await call('saveTarget', { kind: 'forum', name: 'Форум NG · Судова влада', url: 'https://forum.ng-gta5.com/forums/412', text: '{текст}', types: [], on: true });
   await js("await UI.go('publish')");
   await shot('15-publish');
@@ -710,18 +705,9 @@ async function run() {
   console.log('Прохід успішний');
 }
 
-/** Фракція: головна → НПУ → ВКР, справа з документами, канали, дублювання в Discord, дошка мишею, інший відділ. */
+/** Фракція: головна → НПУ → ВКР, справа з документами, канали, дубль у Discord через буфер обміну, дошка мишею, інший відділ. */
 async function factionPass(sys) {
   const of = (type, side) => structuredClone(factions.samples.find((x) => x[2] === type && x[0] === side)[3]);
-  const discord = fakeDiscord();
-  const net = sys.net;
-  sys.net = async (req) => {
-    if (new URL(req.url).hostname !== 'discord.com') return net(req);
-    const form = new FormData();
-    for (const x of req.form ?? []) { if (x.data === undefined) form.append(x.name, x.value); else form.append(x.name, new Blob([Buffer.from(x.data, 'base64')], { type: x.mime }), x.filename); }
-    const r = await discord.request(req.url, { method: req.method || 'GET', body: req.form ? form : null });
-    return { status: r.status, body: JSON.stringify(await r.json()) };
-  };
   await click('[data-swap]');
   await until("document.querySelectorAll('.mychip').length >= 3", 'мої відділи на головній');
   await click('[data-f=npu]');
@@ -760,15 +746,28 @@ async function factionPass(sys) {
   await until("document.querySelector('.stages .on')?.textContent === 'На погодженні'", 'етап справи');
   await shot('43-folder');
 
-  // Канал справ → форум Discord: гілка справи й документ, який уже був
+  // Посилання на канали: один список, вставлений у будь-яке поле, заповнює всі
+  const room = (n) => `https://discord.com/channels/${'7'.repeat(18)}/${String(n).repeat(18)}`;
   await js("await UI.go('channel', { key: 'cases' })");
-  await click('[data-connect]');
-  await fill('.box [name=url]', discord.forum);
+  await click('.dbar.off [data-link]');
+  await until("document.querySelectorAll('.box [data-l]').length === 11", 'канали відділу');
+  await js(`const t = new DataTransfer(); t.setData('text', ${JSON.stringify(`Феміда NG · канали НПУ · ВКР\nкейс-файли-справ: ${room(1)}\n# догани — ${room(2)}\nчужий: ${room(3)}`)}); document.querySelector('.box [data-l=raports]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: t, bubbles: true, cancelable: true }));`);
+  assert.deepEqual(await js("return [...document.querySelectorAll('.box [data-l]')].filter((x) => x.value).map((x) => x.dataset.l)"), ['cases', 'penalties']);
+  await shot('43-links');
+  await click('.box [data-share]');
+  await until("document.querySelector('.box [data-said]').textContent.includes('Список скопійовано')", 'список для колег');
+  assert.equal(sys.clipboard.text, `Феміда NG · канали НПУ · ВКР\nкейс-файли-справ: ${room(1)}\nдогани: ${room(2)}`);
   await click('.box [data-ok]');
-  await click('[data-fill]');
-  await until("document.querySelector('.nav.ch.on u:not(.bad)')", 'канал дублюється');
-  for (let i = 0; i < 100 && discord.messages.size < 2; i += 1) await wait(50);
-  assert.deepEqual([...discord.threads.values()], ['КФ-ВКР-001 — Угруповання «Північ»']);
+  await until("document.querySelector('.dbar.on') && document.querySelectorAll('.nav.ch u').length === 2", 'канали мають посилання');
+  // Документ, підписаний раніше: картинка в буфері обміну, канал відкрито в програмі Discord
+  sys.discord = true;
+  const size = () => { const b = sys.clipboard.png; return b && [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+  sys.clipboard = { text: '', png: null, files: [] };
+  await click('[data-next]');
+  await until("document.querySelector('#toasts').textContent.includes('Ctrl+V і Enter') && document.querySelector('.dbar')?.textContent.includes('Усе з цього каналу')", 'картинку скопійовано', 20000);
+  assert.deepEqual(size(), [2400, 1500]);
+  assert.match(sys.opened.at(-1), /^discord:\/\/-\/channels\/7{18}\/1{18}$/);
+  if (shots) fs.writeFileSync(path.join(shots, 'post-doc.png'), sys.clipboard.png);
   // Картку перетягнуто мишею в іншу колонку: стан у застосунку й у першому повідомленні гілки
   await wait(400);
   await until(`document.querySelector('[data-drag="${folder.id}"]')`, 'картка справи на дошці');
@@ -783,30 +782,49 @@ async function factionPass(sys) {
   await shot('44-board-drag');
   await page.mouse.up();
   await until(`document.querySelector('.col[data-stage=court] [data-drag="${folder.id}"]')`, 'справа в іншій колонці');
-  const starter = () => [...discord.messages.values()][0].payload.embeds[0].fields[0].value;
-  for (let i = 0; i < 200 && starter() !== 'У суді'; i += 1) await wait(50);
-  assert.equal(starter(), 'У суді');
+  // Картка справи з власною гілкою; після зміни застосунок нагадує її оновити
+  await js(`await UI.go('folder', { id: ${JSON.stringify(folder.id)} })`);
+  await click('[data-title]');
+  await until("document.querySelector('#toasts').textContent.includes('Назву скопійовано')", 'назва гілки');
+  assert.equal(sys.clipboard.text, 'КФ-ВКР-001 · Угруповання «Північ»');
+  await fill('[data-thread-link]', room(4));
+  await until("document.querySelector('#toasts').textContent.includes('Гілку запам') && document.querySelector('[data-thread-link]') && !document.querySelector('[data-title]')", 'гілка справи');
+  await shot('44-case');
+  sys.clipboard = { text: '', png: null, files: [] };
+  await click('[data-folder-post] [data-image]');
+  await until("document.querySelector('.thread > .msg:first-child .mail.ok')", 'картку справи скопійовано', 20000);
+  assert.deepEqual(size(), [2400, 1500]);
+  assert.match(sys.opened.at(-1), /4{18}$/);
+  if (shots) fs.writeFileSync(path.join(shots, 'post-case.png'), sys.clipboard.png);
+  await click('.stages [data-stage=done]');
+  await until("document.querySelector('.thread')?.textContent.includes('оновіть картку в Discord')", 'нагадування оновити картку');
+  await click('.stages [data-stage=court]');
+  await until("document.querySelector('.stages .on')?.textContent === 'У суді'", 'етап повернуто');
 
-  // Новий документ іде в Discord сам, про це видно до підпису; «тихий» — ні
-  await js("await UI.go('channel', { key: 'penalties' })");
-  await click('[data-connect]');
-  await fill('.box [name=url]', discord.plain);
-  await click('.box [data-ok]');
-  await until("document.querySelector('.dbar.on')", 'догани підключено');
-  const before = discord.messages.size;
-  for (const quiet of [false, true]) {
+  // Підписання: з позначкою картинка копіюється одразу й відкривається канал; без неї — лише документ. Вибір запам’ятовується
+  for (const copy of [true, false]) {
+    sys.clipboard = { text: '', png: null, files: [] };
     await js(`UI.go('edit', ${JSON.stringify({ type: 'f_penalty', input: { ...of('f_penalty', 'npu_vkr'), at: '' } })})`);
-    await until("document.querySelector('.note.ok') && !document.querySelector('[data-mirror]').classList.contains('hidden')", 'догана заповнена, канал видно');
-    if (quiet) await click('[data-mirror] input'); else await shot('45-mirror-line');
+    await until("document.querySelector('.note.ok') && !document.querySelector('[data-post]').classList.contains('hidden')", 'догана заповнена, канал видно');
+    assert.equal(await js("return document.querySelector('[data-post] input').checked"), true, 'є посилання — позначено');
+    if (copy) await shot('45-post-line'); else await click('[data-post] input');
     await click('[data-sign]');
-    await until(`document.querySelector('.doc .top h2')?.textContent === 'НАК-ВКР-00${quiet ? 2 : 1}'`, 'догану підписано');
-    if (!quiet) { for (let i = 0; i < 100 && discord.messages.size === before; i += 1) await wait(50); await until("document.querySelector('[data-mail]')?.textContent === 'надіслано'", 'стан надсилання на сторінці документа'); }
+    await until(`document.querySelector('.doc .top h2')?.textContent === 'НАК-ВКР-00${copy ? 1 : 2}'`, 'догану підписано');
+    if (copy) { await until("document.querySelector('[data-a=unpost]')", 'картинку скопійовано після підписання', 20000); assert.deepEqual(size(), [2400, 1500]); assert.match(sys.opened.at(-1), /2{18}$/); await shot('45-signed'); }
   }
   await wait(300);
-  assert.equal(discord.messages.size, before + 1);
+  assert.equal(sys.clipboard.png, null, 'без позначки буфер не чіпається');
+  assert.equal((await call('state')).settings.post, false);
+  await click('[data-a=words]');
+  await until("document.querySelector('[data-a=unpost]')", 'повідомлення скопійовано');
+  assert.match(sys.clipboard.text, /^\*\*НАКАЗ про дисциплінарне стягнення № НАК-ВКР-002\*\*/);
+  await click('[data-a=unpost]');
+  await until("!document.querySelector('[data-a=unpost]')", 'позначку прибрано');
   await js("await UI.go('channel', { key: 'penalties' })");
-  await until("document.querySelectorAll('.msg').length === 2 && document.querySelectorAll('.mail.ok').length === 1", 'стрічка доган');
+  await until("document.querySelectorAll('.msg').length === 2 && document.querySelectorAll('.mail.ok').length === 1 && document.querySelector('.dbar b')?.textContent === '1'", 'стрічка доган');
   await shot('46-feed');
+  await click('[data-all]');
+  await until("document.querySelectorAll('.mail.ok').length === 2", 'усі позначено');
 
   // Кадри з документів відділу; вузьке вікно нічого не обрізає
   await js("await UI.go('staff')");
@@ -822,7 +840,7 @@ async function factionPass(sys) {
       if (w === 1080) await shot(`48-narrow-${name}${arg.key ?? ''}`);
     }
     // Довгі форми гортаються всередині вікна, а «Створити» й «Скасувати» лишаються на видноті
-    for (const open of ["UI.folderModal('case')", "UI.connect(UI.state.channels.find((c) => c.key === 'orders'))", 'UI.targetModal()', 'UI.personModal()']) {
+    for (const open of ["UI.folderModal('case')", "UI.links('orders')", 'UI.targetModal()', 'UI.personModal()']) {
       await js(`void ${open};`);
       await until("document.querySelector('.box [data-ok]')", open);
       if (w === 1080 && open.includes('folder')) await shot('49-narrow-modal');
@@ -841,7 +859,6 @@ async function factionPass(sys) {
   await until("document.querySelector('.hero h1')?.textContent.includes('патрульної')", 'ВРПП');
   await click('[data-hop=npu_vkr]');
   await until("document.querySelector('.hero h1')?.textContent.includes('карного')", 'повернулися до ВКР');
-  sys.net = net;
 }
 
 run().then(() => 0, (e) => { console.error(e); if (h) console.error('Повідомлення консолі:', h.sys.problems); return 1; }).then(async (code) => {

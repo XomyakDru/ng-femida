@@ -1,6 +1,6 @@
 // Справи підрозділу: кейс-файл, затримання, службова перевірка, пацієнт, засуджений, поставка, матеріал…
 // Справа збирає документи докупи, веде їх за етапами, підставляє свої дані в нові бланки й пам’ятає строк.
-// У Discord вона — окрема гілка форуму: картка справи зверху, документи під нею (api.js, card.js).
+// У Discord вона — гілка: картка справи зверху, документи під нею. link — її адреса, posted — яку картку туди вже скопійовано.
 const { F, normalize } = require('./fields');
 const { SIDES } = require('./positions');
 const { H, D, must, now, day } = require('./util');
@@ -167,7 +167,7 @@ class Folders {
     must(KINDS[key] && kindsOf(side).includes(key), 'Такі справи цей підрозділ не веде.');
     const def = KINDS[key];
     const f = normalize(def.fields, input, { db: this.docs.lookup() });
-    const row = old ?? this.store.insert('folders', { side, kind: key, no: '', stage: def.stages[0][0], docs: [], log: [], sent: {} });
+    const row = old ?? this.store.insert('folders', { side, kind: key, no: '', stage: def.stages[0][0], docs: [], log: [], link: '', posted: null });
     const at = old?.createdAt ?? now();
     if (!row.no) row.no = String(no ?? '').trim().slice(0, 40) || this.takeNo(side, key);
     else if (String(no ?? '').trim()) row.no = String(no).trim().slice(0, 40);
@@ -261,7 +261,7 @@ class Folders {
     if (!row) {
       const kind = kindsOf(doc.side).find((k) => KINDS[k].start.includes(def.key));
       if (!kind || (def.key === 'f_check_open' && doc.fields.kf)) return this.byNo(doc);
-      row = this.store.insert('folders', { side: doc.side, kind, no: KINDS[kind].main === def.key ? doc.regNo : this.takeNo(doc.side, kind), stage: KINDS[kind].stages[0][0], docs: [], log: [], sent: {}, f: {}, title: '', due: null });
+      row = this.store.insert('folders', { side: doc.side, kind, no: KINDS[kind].main === def.key ? doc.regNo : this.takeNo(doc.side, kind), stage: KINDS[kind].stages[0][0], docs: [], log: [], link: '', posted: null, f: {}, title: '', due: null });
       this.note(row, 'Відкрито');
     }
     return this.attach(def, doc, row);

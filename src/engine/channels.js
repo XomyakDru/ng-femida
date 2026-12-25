@@ -1,13 +1,13 @@
 // Канали підрозділу — як у Discord його фракції: кейс-файли, арешти, рапорти, кадровий аудит, накази…
-// Кожен підписаний документ потрапляє у свій канал. Канал із folder — це форум: одна справа — одна гілка.
-// Якщо до каналу підключено Discord (targets.js), документи й справи дублюються там самі (mirror.js).
+// Кожен підписаний документ потрапляє у свій канал. Канал із folder веде справи: одна справа — одна гілка.
+// Канал може мати адресу в Discord (targets.js): туди людина дублює картинку чи текст зі свого акаунта (api.js: post).
 const { SIDES } = require('./positions');
 const { BY_KEY } = require('./doctypes');
 const { kindsOf } = require('./folders');
 
 /**
- * key — сталий ключ; folder — вид справ, які в каналі йдуть гілками; strict — без таких справ каналу немає; types — види документів (кожен вид —
- * в одному каналі, першому доречному); min — менше видів — окремий канал не потрібен; by: 'person' — у форумі гілка на людину; staff — розділ «Кадри й накази».
+ * key — сталий ключ; folder — вид справ, які веде канал; strict — без таких справ каналу немає; types — види документів (кожен вид —
+ * в одному каналі, першому доречному); min — менше видів — окремий канал не потрібен; staff — розділ «Кадри й накази».
  * name — назва за замовчуванням, names — як цей канал зветься у Discord фракції чи підрозділу. Порядок — порядок у списку.
  */
 const SLOTS = [
@@ -17,7 +17,7 @@ const SLOTS = [
   { key: 'arrests', icon: 'lock', folder: 'detain', name: 'затримання', names: { npu: 'арешти' }, types: ['p_detain', 'p_hand', 'p_search', 'p_talk'] },
   { key: 'fines', icon: 'coin', name: 'штрафи', types: ['p_admin'] },
   { key: 'wanted', icon: 'eye', name: 'розшук', types: ['p_wanted'] },
-  { key: 'convicts', icon: 'lock', folder: 'convict', by: 'person', name: 'засуджені', types: ['d_intake', 'd_cell', 'd_traits', 'd_parole', 'd_visit', 'd_out'] },
+  { key: 'convicts', icon: 'lock', folder: 'convict', name: 'засуджені', types: ['d_intake', 'd_cell', 'd_traits', 'd_parole', 'd_visit', 'd_out'] },
   { key: 'shakes', icon: 'eye', name: 'обшуки', types: ['d_shake'] },
   { key: 'convoys', icon: 'truck', name: 'конвой', types: ['d_convoy'] },
   { key: 'patients', icon: 'heart', folder: 'patient', name: 'звітність-чергування', types: ['m_call', 'm_op'] },
@@ -44,8 +44,8 @@ const SLOTS = [
   },
   { key: 'money', icon: 'coin', name: 'звітність-казни', types: ['f_money'] },
   { key: 'orders', icon: 'pen', staff: true, name: 'доручення', names: { npu_vkr: 'накази', npu_lead: 'накази-генерала', ngu_lead: 'накази-командувача', sbu_lead: 'накази-голови', dbr_lead: 'накази-директора', dvk_lead: 'накази-начальника', emd_lead: 'накази-головного-лікаря', tsn_lead: 'накази-директора' }, types: ['f_order', 'f_task', 'p_ruling'] },
-  { key: 'audit', icon: 'people', staff: true, by: 'person', name: 'кадровий-аудит', names: { npu: 'кадровий-аудит-та-архів' }, types: ['f_hire', 'f_rank', 'f_move', 'f_suspend', 'f_dismiss', 'f_leave', 'f_award'] },
-  { key: 'penalties', icon: 'alert', staff: true, by: 'person', name: 'догани', names: { ngu: 'дисциплінарні-стягнення', emd: 'догани-та-попередження', tsn: 'штрафи-догани' }, types: ['f_penalty', 'f_lift', 'f_check'] },
+  { key: 'audit', icon: 'people', staff: true, name: 'кадровий-аудит', names: { npu: 'кадровий-аудит-та-архів' }, types: ['f_hire', 'f_rank', 'f_move', 'f_suspend', 'f_dismiss', 'f_leave', 'f_award'] },
+  { key: 'penalties', icon: 'alert', staff: true, name: 'догани', names: { ngu: 'дисциплінарні-стягнення', emd: 'догани-та-попередження', tsn: 'штрафи-догани' }, types: ['f_penalty', 'f_lift', 'f_check'] },
   { key: 'letters', icon: 'send', staff: true, min: 2, name: 'листи-та-довідки', types: ['f_letter', 'f_cert', 'f_pass', 'f_ban'] },
   { key: 'other', icon: 'doc', staff: true, name: 'інші-документи', types: ['f_letter', 'f_cert', 'f_pass', 'f_ban', 'f_free', 'act'] },
 ];
@@ -64,7 +64,7 @@ function channelsOf(side) {
       const types = s.strict && !folder ? [] : s.types.filter((t) => !taken.has(t) && (t === 'act' || BY_KEY[t]?.sides?.includes(side)));
       if (types.length < (s.min ?? 1)) return [];
       types.forEach((t) => taken.add(t));
-      return [{ key: s.key, icon: s.icon, name: s.names?.[side] ?? s.names?.[SIDES[side].faction] ?? s.name, types, folder, by: folder ? 'case' : s.by ?? '', staff: Boolean(s.staff) }];
+      return [{ key: s.key, icon: s.icon, name: s.names?.[side] ?? s.names?.[SIDES[side].faction] ?? s.name, types, folder, staff: Boolean(s.staff) }];
     }));
   }
   return lists.get(side);

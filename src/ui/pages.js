@@ -113,20 +113,12 @@
   };
 
   // ───────── документ ─────────
-  const mailText = (m) => ({ wait: m.error ? 'чекає на зв’язок' : 'надсилається', sent: 'надіслано', failed: `<span class="warntext">не надіслано: ${esc(m.error)}</span>` }[m.state] ?? '—');
-  /** Повідомлення дійшло до Discord (чи ні) — рядок на відкритій сторінці документа змінюється сам. */
-  UI.mailRow = async (root, { id }) => {
-    const row = $('[data-mail]', root);
-    if (!row) return;
-    const r = await UI.ask('view', { id });
-    if (r.ok) row.innerHTML = mailText(r.value.mail);
-  };
   Pages.doc = async (root, { id, from = null }) => {
     const d = await UI.call('view', { id });
     if (!d) { UI.go('journal'); return; }
     root.innerHTML = `<div class="doc"><section class="card pane desk"><div class="sheetbar hidden"><div class="grow" data-bar></div><button class="btn pri sm" data-ready>Готово</button></div><div class="scroll" data-desk></div></section><section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="${from ? 'Назад' : 'До журналу'}" aria-label="${from ? 'Назад' : 'До журналу'}">${UI.icon('back')}</button><h2>${esc(d.regNo)}</h2>${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : '<span class="chip ok">підписано</span>'}</div>
-      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.channel ? `<dt>Канал</dt><dd><button class="link" data-chan># ${esc(d.channel.name)}</button></dd>` : ''}${d.folder ? `<dt>Справа</dt><dd><button class="link" data-folder>${esc(d.folder.no)}</button> ${esc(d.folder.title)}</dd>` : ''}${['wait', 'failed'].includes(d.mail.state) ? `<dt>Discord</dt><dd data-mail>${mailText(d.mail)}</dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
-      <div class="acts">${d.channel?.live && d.mail.state === 'none' && d.status === 'published' ? `<button class="btn pri" data-a="mirror">${UI.icon('send')}Надіслати в # ${esc(d.channel.name)}</button>` : ''}<button class="btn${d.channel?.live ? '' : ' pri'}" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
+      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.channel ? `<dt>Канал</dt><dd><button class="link" data-chan># ${esc(d.channel.name)}</button></dd>` : ''}${d.folder ? `<dt>Справа</dt><dd><button class="link" data-folder>${esc(d.folder.no)}</button> ${esc(d.folder.title)}</dd>` : ''}${d.posted ? `<dt>Discord</dt><dd>скопійовано ${esc(dt(d.posted))} <button class="link" data-a="unpost">прибрати</button></dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
+      <div class="acts">${d.channel ? `<button class="btn pri" data-a="post">${UI.icon('send')}У Discord${d.channel.link ? `: # ${esc(d.channel.name)}` : ''}</button><button class="btn" data-a="words">${UI.icon('text')}Повідомлення для Discord</button><button class="btn" data-a="publish">${UI.icon('share')}Опублікувати деінде</button>` : `<button class="btn pri" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="post">${UI.icon('copy')}Картинка для Discord</button>`}<button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
         <button class="btn" data-a="text">${UI.icon('text')}Копіювати текст</button><button class="btn" data-a="print">${UI.icon('print')}Друк</button><button class="btn" data-a="folder">${UI.icon('folder')}Папка з документами</button>
         ${d.due && d.status === 'published' ? `<button class="btn" data-a="done">${UI.icon('check')}${d.done ? 'Повернути на контроль' : 'Позначити виконаним'}</button>` : ''}
         <button class="btn" data-a="no">${UI.icon('pen')}Змінити номер</button>${d.can.copy ? `<button class="btn" data-a="again">${UI.icon('copy')}Створити на основі цього</button>${UI.state.library ? `<button class="btn" data-a="share">${UI.icon('share')}Поділитися зразком</button>` : ''}` : ''}${d.can.annul ? `<button class="btn bad" data-a="annul">${UI.icon('stop')}Анулювати</button>` : ''}<button class="btn ghost" data-a="remove">${UI.icon('bin')}Видалити з журналу</button></div></div></section></div>`;
@@ -157,15 +149,16 @@
     const count = $$('article.sheet', desk).length;
     const copy = $('[data-copy]', root);
     copy.innerHTML = Array.from({ length: count }, (_, i) => `<button class="btn" data-page="${i}">${UI.icon('copy')}Копіювати ${count > 1 ? `аркуш ${i + 1}` : 'зображення'}</button>`).join('');
-    for (const b of $$('[data-page]', copy)) b.onclick = () => UI.busy(b, async () => { if ((await UI.call('copyPage', { id, page: Number(b.dataset.page) })) !== undefined) UI.toast('Скопійовано: вставте в Discord через Ctrl+V.'); });
+    for (const b of $$('[data-page]', copy)) b.onclick = () => UI.busy(b, async () => { if ((await UI.call('copyPage', { id, page: Number(b.dataset.page) })) !== undefined) UI.toast(`Скопійовано: вставте в Discord через ${UI.paste}.`); });
 
     const save = async (name) => { const r = await UI.call(name, { id }); if (r) UI.toast(r.count > 1 ? `Збережено аркушів: ${r.count}.` : 'Збережено.', { file: r.file }); };
     const acts = {
       publish: () => UI.publish(d, count), arrange,
-      mirror: async () => { if ((await UI.call('mirrorDoc', { id })) !== undefined) { UI.toast('Надсилаю в Discord.'); UI.redraw(); } },
+      post: async () => { if (await UI.post({ id })) UI.redraw(); }, words: async () => { if (await UI.post({ id, what: 'text' })) UI.redraw(); },
+      unpost: async () => { if ((await UI.call('unpost', { id })) !== undefined) UI.redraw(); },
       no: async () => {
         const yes = await UI.modal({
-          title: `Змінити номер ${d.regNo}`, html: `<label class="f"><span class="l">Реєстраційний номер</span><input name="regNo" maxlength="40" value="${esc(d.regNo)}"><span class="h">${d.sent?.some((x) => x.msg) ? 'Картка в каналі Discord оновиться сама, а вже збережені файли — ні.' : 'Уже збережені файли й надіслані повідомлення не зміняться.'}</span></label>`,
+          title: `Змінити номер ${d.regNo}`, html: `<label class="f"><span class="l">Реєстраційний номер</span><input name="regNo" maxlength="40" value="${esc(d.regNo)}"><span class="h">Уже збережені файли й надіслані повідомлення не зміняться.</span></label>`,
           onOk: async (b) => {
             const send = (force) => UI.ask('renumber', { id, regNo: $('input', b).value, force });
             let r = await send(false);
@@ -192,13 +185,8 @@
         UI.go('doc', { id: act.id });
       },
       remove: async () => {
-        const posted = d.sent?.some((x) => x.msg);
-        let everywhere = false;
-        if (!(await UI.modal({
-          title: `Видалити ${d.regNo}?`, ok: 'Видалити', bad: true, onOk: (b) => { everywhere = $('input', b)?.checked === true; },
-          html: `<p>Документ зникне з журналу назавжди. Збережені файли PNG і PDF лишаться.</p>${posted ? '<label class="check"><input type="checkbox" checked><span>Прибрати й повідомлення з каналу Discord</span></label>' : ''}`,
-        }))) return;
-        if ((await UI.call('removeDoc', { id, everywhere })) === undefined) return;
+        if (!(await UI.confirm(`Видалити ${d.regNo}?`, 'Документ зникне з журналу назавжди. Збережені файли PNG і PDF лишаться.', 'Видалити', true))) return;
+        if ((await UI.call('removeDoc', { id })) === undefined) return;
         await UI.refresh();
         if (from) UI.go(...from); else UI.go('journal');
       },

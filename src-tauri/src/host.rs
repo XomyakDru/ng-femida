@@ -378,7 +378,7 @@ pub fn clip_png(window: WebviewWindow, app: AppHandle, png: String) -> Res<()> {
     app.clipboard().write_image(&tauri::image::Image::new_owned(img.into_raw(), w, h)).map_err(|e| e.to_string())
 }
 
-/// Файли в буфері обміну: одне Ctrl+V прикріплює всі аркуші до повідомлення. Засобом Windows, як і раніше.
+/// Файли в буфері обміну: одне Ctrl+V (⌘V) прикріплює всі аркуші до повідомлення. У Windows — її власним засобом.
 #[tauri::command]
 pub async fn clip_files(window: WebviewWindow, files: Vec<PathBuf>) -> Res<bool> {
     only(&window, "core")?;
@@ -401,7 +401,20 @@ pub async fn clip_files(window: WebviewWindow, files: Vec<PathBuf>) -> Res<bool>
         .unwrap_or(false);
         Ok(ok)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{rc::autoreleasepool, rc::Retained, runtime::ProtocolObject};
+        use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+        use objc2_foundation::{NSArray, NSString, NSURL};
+        Ok(autoreleasepool(|_| {
+            let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> =
+                files.iter().map(|f| ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(&f.to_string_lossy())))).collect();
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            board.writeObjects(&NSArray::from_retained_slice(&urls))
+        }))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = files;
         Ok(false)

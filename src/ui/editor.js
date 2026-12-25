@@ -34,7 +34,7 @@
       <section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="До каталогу" aria-label="До каталогу">${UI.icon('back')}</button><h2>${esc(def.title)}</h2><span class="chip">${esc(def.index)}</span></div>
         <div class="scroll" data-form><p class="small muted" style="margin-bottom:16px">${esc(def.law)}</p><div data-case></div><div data-fields></div><details class="more"><summary>Номер, печатка, штампи</summary><div data-req></div></details>
           <details class="more"${e.options.override?.on ? ' open' : ''}><summary>Правити готовий текст вручну</summary><div data-over></div></details></div>
-        <label class="check mirrorline hidden" data-mirror><input type="checkbox"><span></span></label>
+        <label class="check postline hidden" data-post><input type="checkbox"><span></span></label>
         <div class="bot"><div class="note" data-note></div><button class="btn pri" data-sign>${UI.icon('pen')}Підписати</button></div></section>
       <section class="card pane desk"><div class="sheetbar" data-bar></div><div class="scroll" data-desk></div></section></div>`;
     const desk = $('[data-desk]', root);
@@ -94,14 +94,15 @@
       note.textContent = r.value.missing ?? r.value.law ?? 'Усе заповнено, можна підписувати.';
       const no = $('[name=regNo]', root);
       if (no) no.placeholder = r.value.nextNo;
-      // Куди документ піде сам після підписання — видно до підпису, і це можна вимкнути
-      const m = $('[data-mirror]', root);
-      m.classList.toggle('hidden', !r.value.aims.length);
-      $('span', m).textContent = `Після підписання — у Discord: ${r.value.aims.join(', ')}`;
+      // Дубль у Discord одразу після підписання: картинка в буфері обміну, канал відкрито. Вибір запам’ятовується
+      const { post } = r.value;
+      $('[data-post]', root).classList.toggle('hidden', !post);
+      if (post) {
+        if (e.post === undefined) e.post = $('[data-post] input', root).checked = UI.state.settings.post ?? post.link;
+        $('[data-post] span', root).textContent = post.link ? `Після підписання — скопіювати й відкрити # ${post.channel} у Discord` : 'Після підписання — скопіювати картинку для Discord';
+      }
     }
-    const mirror = $('[data-mirror] input', root);
-    mirror.checked = !e.options.quiet;
-    mirror.onchange = () => { e.options.quiet = !mirror.checked; changed(); };
+    $('[data-post] input', root).onchange = (ev) => { e.post = ev.target.checked; UI.call('savePost', { on: e.post }); };
 
     folderPick($('[data-case]', root), e, () => { UI.form($('[data-fields]', root), def.fields, e.input, changed); changed(); });
     UI.form($('[data-fields]', root), def.fields, e.input, changed);
@@ -137,8 +138,9 @@
     e.dirty = false;
     e.closed = true;
     await UI.refresh();
-    UI.toast(r.value.mirrored ? 'Документ підписано, надсилаю в Discord.' : 'Документ підписано.');
-    UI.go('doc', { id: r.value.id, from: r.value.folder ? ['folder', { id: r.value.folder }] : e.from });
+    UI.toast('Документ підписано.');
+    await UI.go('doc', { id: r.value.id, from: r.value.folder ? ['folder', { id: r.value.folder }] : e.from });
+    if (e.post && await UI.post({ id: r.value.id })) UI.redraw();
   }
 
   /** Справа, до якої належить документ: її дані підставляються в порожні поля. */

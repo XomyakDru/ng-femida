@@ -126,7 +126,7 @@ async function launch({ dir, version = '2.0.0', headless = true, selftest = null
     },
     open_path(label, { path: p }) { only(label, 'core'); sys.opened.push(p); return ''; },
     reveal(label, { path: p }) { only(label, 'core'); sys.revealed.push(p); },
-    has_protocol(label) { only(label, 'core'); return false; },
+    has_protocol(label) { only(label, 'core'); return sys.discord === true; },
     clip_text(label, { text }) { only(label, 'core'); sys.clipboard.text = text; },
     clip_png(label, { png }) { only(label, 'core'); sys.clipboard.png = Buffer.from(png, 'base64'); },
     clip_files(label, { files }) { only(label, 'core'); sys.clipboard.files = files; return true; },
@@ -136,7 +136,9 @@ async function launch({ dir, version = '2.0.0', headless = true, selftest = null
       only(label, 'core');
       const name = `sheet-${++sheetNo}`;
       const page = await context.newPage();
-      await page.setViewportSize({ width: 794, height: 1123 });
+      // Як render.rs: бланк A4 або картинка для Discord
+      const [w, ht] = doc.post ? [1200, 750] : [794, 1123];
+      await page.setViewportSize({ width: w, height: ht });
       pages.set(name, page);
       const drawn = new Promise((r) => sheets.set(`${name}:drawn`, r));
       const shown = new Promise((r) => sheets.set(`${name}:ready`, r));
@@ -150,7 +152,7 @@ async function launch({ dir, version = '2.0.0', headless = true, selftest = null
         const out = [];
         // Як render.rs: знімок через DevTools, удвічі більший за аркуш
         const cdp = await page.context().newCDPSession(page);
-        for (const y of ys) out.push((await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y, width: 794, height: 1123, scale: 2 } })).data);
+        for (const y of ys) out.push((await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y, width: w, height: ht, scale: 2 } })).data);
         return out;
       } finally {
         pages.delete(name);

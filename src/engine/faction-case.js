@@ -19,7 +19,7 @@ const at = (label = 'Дата й час', o = {}) => F.datetime('at', label, { r
 const articles = (o = {}) => F.text('articles', 'Кваліфікація (статті)', { req: true, link: 'article', hint: 'Напр.: ч. 1 ст. 186 КК', ...o });
 const team = (label = 'Інші учасники') => F.text('team', label, { hint: 'Посади та імена через кому' });
 const remarks = () => F.area('remarks', 'Зауваження учасників', { rows: 2, hint: 'Порожньо — у протоколі буде «зауважень не надійшло»' });
-const seized = (label = 'Вилучено') => F.list('seized', label, [F.text('name', 'Предмет', { req: true }), F.text('n', 'Кількість', { max: 40 }), F.text('note', 'Серійний номер, ознаки')], { maxRows: 30 });
+const seized = (label = 'Вилучено', o = {}) => F.list('seized', label, [F.text('name', 'Предмет', { req: true }), F.text('n', 'Кількість', { max: 40 }), F.text('note', 'Серійний номер, ознаки')], { maxRows: 30, ...o });
 const seizedRows = (rows) => numbered((rows ?? []).map((r) => `${r.name}${r.n ? ` — ${r.n}` : ''}${r.note ? ` (${r.note})` : ''}`));
 const closing = (f) => [...sec('Зауваження учасників', f.remarks ? paras(f.remarks) : 'Зауважень не надійшло.'), 'Відеозапис зберігається щонайменше 48 годин (ст. 49 ПК).'];
 const officer = (a) => kv('Посадова особа', `${a.signerTitle} ${a.signerName}${a.side.mark ? `, ${a.side.name} ${a.fac.name}` : `, ${a.fac.name}`}`);
@@ -40,10 +40,10 @@ const CASE_DOCS = [
     key: 'p_detain', title: 'Протокол затримання', in: ['patrol', 'inv'], law: 'ст. 15, 16, 41 Процесуального кодексу',
     heading: () => ['ПРОТОКОЛ', 'затримання'],
     fields: [
-      at('Коли фактично обмежено свободу'), place(), person('Кого затримано'),
+      at('Коли фактично обмежено свободу', { card: 'Затримано о' }), place(), person('Кого затримано'),
       F.sel('status', 'Хто це', [['civil', 'Цивільна особа'], ['state', 'Співробітник державного органу'], ['immune', 'Особа з недоторканністю']], { req: true, value: 'civil' }), F.text('org', 'Орган і посада', { req: true, showIf: { k: 'status', v: ['state', 'immune'] } }), F.text('prosecutor', 'Викликаний прокурор', { showIf: { k: 'status', v: ['state', 'immune'] } }),
-      articles(), F.sel('ground', 'Підстава', GROUNDS, { req: true, data: true }), F.area('facts', 'Обставини', { req: true, rows: 5, link: 'summary' }), F.text('force', 'Застосована сила та спецзасоби', { hint: 'Порожньо — не застосовувалися' }), seized('Вилучено під час поверхневого огляду'),
-      F.bool('rights', 'Права роз’яснено до першого запитання (ст. 15)', { req: true }), F.sel('lawyer', 'Захисник', LAWYER, { req: true, value: 'no' }), F.text('lawyerName', 'Ім’я захисника', { showIf: { k: 'lawyer', v: ['state', 'own'] } }), F.bool('call', 'Надано телефонний дзвінок'), F.bool('medic', 'Надано медичну допомогу'),
+      articles(), F.sel('ground', 'Підстава', GROUNDS, { req: true, data: true }), F.area('facts', 'Обставини', { req: true, rows: 5, link: 'summary' }), F.text('force', 'Застосована сила та спецзасоби', { hint: 'Порожньо — не застосовувалися', card: 'Сила та спецзасоби' }), seized('Вилучено під час поверхневого огляду', { card: 'Вилучено' }),
+      F.bool('rights', 'Права роз’яснено до першого запитання (ст. 15)', { req: true, card: 'Права роз’яснено' }), F.sel('lawyer', 'Захисник', LAWYER, { req: true, value: 'no' }), F.text('lawyerName', 'Ім’я захисника', { showIf: { k: 'lawyer', v: ['state', 'own'] } }), F.bool('call', 'Надано телефонний дзвінок'), F.bool('medic', 'Надано медичну допомогу'),
       F.text('to', 'Куди доставлено', { req: true, value: 'КПЗ/ІТТ' }),
       F.sel('decision', 'Рішення', [['fast', 'Скорочене провадження: призначено покарання'], ['warrant', 'Клопотання про «ОРД-АРЕШТ»'], ['hand', 'Передати іншому органу'], ['release', 'Звільнити']], { req: true }), F.text('term', 'Покарання', { req: true, showIf: { k: 'decision', v: 'fast' }, hint: 'Напр.: позбавлення волі строком 4 роки' }), F.text('handTo', 'Кому передати', { req: true, suggest: orgs, showIf: { k: 'decision', v: 'hand' } }),
       team(), remarks(), proofs(),
@@ -114,7 +114,7 @@ const CASE_DOCS = [
   process({
     key: 'p_hand', title: 'Акт передачі затриманого', in: ['patrol', 'inv', 'swat', 'convoy'], law: 'ст. 15, 16.2 Процесуального кодексу',
     heading: () => ['АКТ', 'передачі затриманого'],
-    fields: [person('Кого передано'), at(), place(), F.text('org', 'Кому: орган', { req: true, suggest: orgs }), F.text('taker', 'Хто прийняв', { req: true, hint: 'Посада та ім’я' }), articles({ req: false }), kf(), F.text('basis', 'Підстава', { req: true, suggest: ['Силову фазу завершено', 'Протокол затримання', 'Постанова прокурора', 'Ордер «ОРД-АРЕШТ»', 'Вирок суду'] }), F.text('state', 'Стан здоров’я', { req: true, value: 'Скарг немає, видимих ушкоджень немає' }), F.checks('papers', 'Разом передано', ['Протокол затримання', 'Відеозапис', 'Вилучені предмети', 'Матеріали кейс-файлу', 'Особисті речі'], { data: true }), seized('Перелік переданих предметів'), F.text('note', 'Примітка'), proofs()],
+    fields: [person('Кого передано'), at(), place(), F.text('org', 'Кому: орган', { req: true, suggest: orgs, card: 'Кому' }), F.text('taker', 'Хто прийняв', { req: true, hint: 'Посада та ім’я' }), articles({ req: false }), kf(), F.text('basis', 'Підстава', { req: true, suggest: ['Силову фазу завершено', 'Протокол затримання', 'Постанова прокурора', 'Ордер «ОРД-АРЕШТ»', 'Вирок суду'] }), F.text('state', 'Стан здоров’я', { req: true, value: 'Скарг немає, видимих ушкоджень немає' }), F.checks('papers', 'Разом передано', ['Протокол затримання', 'Відеозапис', 'Вилучені предмети', 'Матеріали кейс-файлу', 'Особисті речі'], { data: true }), seized('Перелік переданих предметів', { card: 'Предмети' }), F.text('note', 'Примітка'), proofs()],
     titleOf: (f) => `${f.person.name} — ${f.org}`,
     body: (f, a) => [
       ...sec('Передача', kv('Затриманий', who(f.person)), kv('Дата й час', when(f.at)), kv('Місце', f.place), kv('Передав', `${a.signerTitle} ${a.signerName}, ${a.side.mark ? `${a.side.name} ` : ''}${a.fac.name}`), kv('Прийняв', `${f.taker}, ${f.org}`), kv('Кваліфікація', f.articles), kv('Справа', f.kf), kv('Підстава', f.basis), kv('Стан здоров’я', f.state)),
@@ -129,7 +129,7 @@ const CASE_DOCS = [
     fields: [
       F.text('title', 'Назва або суть справи', { req: true, link: 'title' }), F.area('source', 'Підстава та джерело', { req: true, rows: 2, link: 'source', hint: 'Заява, рапорт, орієнтування, власне виявлення' }), articles(), F.text('lead', 'Ведучий слідчий', { hint: 'Порожньо — ви' }), team('Учасники розслідування'),
       F.list('people', 'Фігуранти', [F.citizen('person', 'Ім’я', { req: true, passport: false }), F.text('role', 'Роль', { suggest: ['Підозрюваний', 'Організатор', 'Співучасник', 'Свідок', 'Потерпілий'] })], { maxRows: 30 }),
-      F.area('group', 'Відомості про угруповання або організацію', { rows: 3 }), F.area('facts', 'Опис протиправної діяльності', { req: true, rows: 6, link: 'summary' }), F.area('evidence', 'Докази (кожен — з нового рядка)', { req: true, rows: 4 }), F.area('chrono', 'Хронологія (дата — подія, кожна з нового рядка)', { rows: 4 }), F.area('result', 'Висновки', { req: true, rows: 3 }), F.area('next', 'Подальші дії (кожна — з нового рядка)', { rows: 3 }), proofs(),
+      F.area('group', 'Відомості про угруповання або організацію', { rows: 3, card: 'Угруповання' }), F.area('facts', 'Опис протиправної діяльності', { req: true, rows: 6, link: 'summary', card: 'Діяльність' }), F.area('evidence', 'Докази (кожен — з нового рядка)', { req: true, rows: 4 }), F.area('chrono', 'Хронологія (дата — подія, кожна з нового рядка)', { rows: 4 }), F.area('result', 'Висновки', { req: true, rows: 3 }), F.area('next', 'Подальші дії (кожна — з нового рядка)', { rows: 3 }), proofs(),
     ],
     titleOf: (f) => f.title,
     body: (f, a) => {
@@ -166,7 +166,7 @@ const CASE_DOCS = [
     fields: [
       F.sel('kind', 'Про що', RULINGS, { req: true, allow: (eff, me) => RULINGS.map(([v]) => v).filter((v) => (v === 'block' ? ['sbu', 'dbr'].includes(faction(me)) : v !== 'term' || faction(me) === 'dbr')) }), F.text('subject', 'Назва', { req: true, showIf: is('other'), hint: 'Про …' }),
       kf({ req: true }), F.citizen('person', 'Щодо кого', { link: 'person', passport: false }), articles({ req: false }), F.area('facts', 'Встановлено', { req: true, rows: 4, link: 'summary' }),
-      F.text('agent', 'Хто працює під прикриттям', { req: true, showIf: is('cover'), hint: 'Позивний або номер жетона' }), F.text('account', 'Рахунки та картки', { req: true, showIf: is('block') }), F.text('prosecutor', 'Погодив прокурор', { showIf: is('block'), hint: 'Для СБУ — обов’язково' }), F.num('days', 'Новий строк від реєстрації, днів', { req: true, min: 8, max: 30, value: 14, showIf: is('term') }),
+      F.text('agent', 'Хто працює під прикриттям', { req: true, showIf: is('cover'), hint: 'Позивний або номер жетона' }), F.text('account', 'Рахунки та картки', { req: true, showIf: is('block') }), F.text('prosecutor', 'Погодив прокурор', { showIf: is('block'), hint: 'Для СБУ — обов’язково' }), F.num('days', 'Новий строк від реєстрації, днів', { req: true, min: 8, max: 30, value: 14, showIf: is('term'), card: 'Новий строк, днів' }),
       F.area('extra', 'Додаткові пункти (кожен — з нового рядка)', { rows: 3, optionalIf: (out) => out.kind !== 'other', req: true }), proofs(),
     ],
     validate: (f, a) => {
@@ -270,7 +270,7 @@ const CASE_DOCS = [
   process({
     key: 'p_admin', title: 'Протокол про адміністративне правопорушення', in: ['patrol'], only: ['npu'], law: 'Адміністративний кодекс штату NG; ст. 41 Процесуального кодексу',
     heading: () => ['ПРОТОКОЛ', 'про адміністративне правопорушення'],
-    fields: [at(), place(), person('Порушник'), F.text('articles', 'Стаття Адміністративного кодексу', { req: true, link: 'article' }), F.text('car', 'Транспорт', { hint: 'Модель і номерний знак' }), F.area('facts', 'Суть правопорушення', { req: true, rows: 4, link: 'summary' }), F.area('said', 'Пояснення порушника', { rows: 2 }), F.money('fine', 'Штраф', { min: 1 }), F.text('other', 'Інше рішення', { hint: 'Попередження, евакуація, вилучення прав' }), remarks(), proofs()],
+    fields: [at(), place(), person('Порушник'), F.text('articles', 'Стаття Адміністративного кодексу', { req: true, link: 'article', card: 'Стаття АК' }), F.text('car', 'Транспорт', { hint: 'Модель і номерний знак' }), F.area('facts', 'Суть правопорушення', { req: true, rows: 4, link: 'summary' }), F.area('said', 'Пояснення порушника', { rows: 2 }), F.money('fine', 'Штраф', { min: 1 }), F.text('other', 'Інше рішення', { hint: 'Попередження, евакуація, вилучення прав' }), remarks(), proofs()],
     validate: (f) => must(f.fine || f.other, 'Вкажіть штраф або інше рішення.'),
     titleOf: (f) => `${f.person.name}: ${f.articles}`,
     body: (f, a) => [

@@ -10,7 +10,7 @@ const { SIDES, MINISTRIES } = require('./positions');
 const { KINDS } = require('./folders');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders', 'outbox'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -65,10 +65,15 @@ function revive(raw) {
   // Старий формат — data URL у самому JSON, новий — лише вид файлу (png | jpeg | webp)
   out.assets = Object.fromEntries(Object.entries(isObject(raw.assets) ? raw.assets : {}).filter(([k, v]) => typeof v === 'string' && (IMAGE.test(v) || (Object.hasOwn(EXT, v) && KEY.test(k)))));
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
-  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types));
+  const snow = (v) => (/^\d{15,22}$/.test(v ?? '') ? v : '');
+  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types)).map((t) => ({
+    ...t, auto: t.auto === true, channel: typeof t.channel === 'string' && ID.test(t.channel) ? t.channel : '', forum: typeof t.forum === 'boolean' ? t.forum : null,
+    threads: Object.fromEntries(Object.entries(isObject(t.threads) ? t.threads : {}).filter(([k, v]) => ID.test(k) && snow(v))),
+  }));
+  // Черга дублювання в Discord: незавершене під час закриття людина перевіряє сама
+  out.outbox = out.outbox.filter((x) => typeof x.target === 'string' && (typeof x.doc === 'string' || typeof x.folder === 'string') && Number.isFinite(x.at) && ['wait', 'sending', 'failed'].includes(x.state));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
   // Справи підрозділів фракцій: лише відомі види й етапи; позначки Discord — номери повідомлення й гілки
-  const snow = (v) => (/^\d{15,22}$/.test(v ?? '') ? v : '');
   const mail = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).filter(([k, x]) => ID.test(k) && isObject(x) && snow(x.msg)).map(([k, x]) => [k, { msg: x.msg, thread: snow(x.thread) }]));
   out.folders = out.folders.filter((x) => SIDES[x.side] && Object.hasOwn(KINDS, String(x.kind)) && KINDS[x.kind].stages.some(([k]) => k === x.stage) && typeof x.no === 'string')
     .map((x) => ({ ...x, title: typeof x.title === 'string' ? x.title : '', f: isObject(x.f) ? x.f : {}, due: Number.isFinite(x.due) ? x.due : null, sent: mail(x.sent), docs: Array.isArray(x.docs) ? x.docs.filter((d) => typeof d === 'string' && ID.test(d)) : [], log: Array.isArray(x.log) ? x.log.filter((l) => isObject(l) && Number.isFinite(l.at) && typeof l.text === 'string').slice(-200) : [] }));

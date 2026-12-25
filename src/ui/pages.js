@@ -1,73 +1,23 @@
-/* Сторінки: вітання, каталог, журнал, документ, справи, люди, підпис і печатки, налаштування */
+/* Сторінки: каталог, журнал, документ, справи, люди, підпис і печатки, налаштування */
 (() => {
   const { esc, $, $$ } = UI;
   const Pages = (UI.pages = {});
-  UI.arms = (side) => (side === 'ogp' ? 'img/ogp-arms.png' : 'img/arms.png');
   const dt = Paper.dt;
   const head = (title, text = '', right = '') => `<div class="head"><div class="grow"><h1>${esc(title)}</h1>${text ? `<p>${esc(text)}</p>` : ''}</div>${right}</div>`;
   const empty = (title, text, btn = '') => `<div class="empty"><h2>${esc(title)}</h2>${esc(text)}${btn ? `<br>${btn}` : ''}</div>`;
   const hasText = (q, ...xs) => xs.join(' ').toLowerCase().includes(q.trim().toLowerCase());
   Object.assign(UI, { head, empty, hasText });
-
-  // ───────── вітання й вибір органу ─────────
-  /** Перший запуск або зміна органу: у кожного свій профіль, журнал і нумерація. */
-  UI.welcome = (root) => {
-    const { settings, meta, ready } = UI.state;
-    document.body.dataset.side = '';
-    root.innerHTML = `<div class="hello"><div><h1>${ready ? 'Від якого органу працюєте?' : 'Феміда NG'}</h1><p>${ready ? 'У кожного органу свій профіль, журнал і нумерація.' : 'Усі документи державної влади штату NG. Без входу й паролів: усе зберігається на цьому комп’ютері.'}</p>
-      <div class="sides">${Object.entries(meta.sides).map(([k, s]) => `<button class="card pickside" data-s="${k}"><img src="${UI.arms(k)}" alt=""><b>${esc(s.name)}</b><small>${esc(settings.profiles[k].name ? `${settings.profiles[k].name}, ${UI.posTitle(settings.profiles[k])}` : s.about)}</small></button>`).join('')}</div>
-      ${ready ? `<button class="btn ghost" data-back style="margin-top:22px">${UI.icon('back')}Назад</button>` : ''}<div class="by">By Richi</div></div></div>`;
-    for (const b of $$('[data-s]', root)) {
-      b.onclick = async () => {
-        const side = b.dataset.s;
-        if (!settings.profiles[side].name) { UI.profile(root, side); return; }
-        if ((await UI.call('setSide', { side })) !== undefined) UI.go('create');
-      };
-    }
-    if (ready) $('[data-back]', root).onclick = () => UI.go('create');
-  };
-
-  const profileFields = (side, p = UI.state.settings.profiles[side]) => {
-    const { positions, sides, ministries } = UI.state.meta;
-    return `<label class="f"><span class="l">Ім’я та прізвище <span class="req">*</span></span><input name="name" maxlength="60" value="${esc(p.name)}"></label>
-      <label class="f"><span class="l">Номер паспорта</span><input name="passport" maxlength="10" inputmode="numeric" value="${esc(p.passport)}"></label>
-      <label class="f"><span class="l">Посада</span><select name="position">${UI.opts(sides[side].positions.map((k) => [k, positions.find((x) => x.k === k).title]), p.position)}</select></label>
-      <label class="f" data-m><span class="l">Міністерство <span class="req">*</span></span><select name="ministry">${UI.opts(ministries.map((m) => [m.k, m.name]), p.ministry, '— оберіть —')}</select></label>`;
-  };
-  // Міністерство питаємо лише в заступника міністра
-  const wireProfile = (form) => {
-    const pos = $('[name=position]', form);
-    const sync = () => $('[data-m]', form).classList.toggle('hidden', pos.value !== 'dep_min');
-    pos.onchange = sync;
-    sync();
-  };
-
-  UI.profile = (root, side) => {
-    document.body.dataset.side = side;
-    root.innerHTML = `<div class="hello"><form class="card start"><div class="row" style="margin-bottom:20px"><img src="${UI.arms(side)}" alt=""><h2 class="grow">${esc(UI.state.meta.sides[side].full)}</h2></div>
-      ${profileFields(side)}<p class="small muted" style="margin:-4px 0 18px">Так вас буде підписано в документах. Підпис і печатку можна додати потім.</p>
-      <div class="row"><button type="button" class="btn ghost" data-back>${UI.icon('back')}Назад</button><span class="grow"></span><button class="btn pri">Почати роботу</button></div></form></div>`;
-    $('[data-back]', root).onclick = () => UI.welcome(root);
-    wireProfile($('form', root));
-    $('form', root).onsubmit = (e) => {
-      e.preventDefault();
-      UI.busy($('.pri', root), async () => {
-        if ((await UI.call('saveProfile', { side, ...UI.read(root) })) === undefined) return;
-        await UI.refresh();
-        UI.go('create');
-      });
-    };
-    $('[name=name]', root).focus();
-  };
+  const { profileFields, wireProfile } = UI;
 
   // ───────── каталог ─────────
   Pages.create = (root) => {
     const s = UI.state;
     const groups = [...new Set(s.catalogue.map((t) => t.groupName))];
-    root.innerHTML = `${head('Новий документ', 'Оберіть вид: бланк з’явиться одразу й оновлюватиметься, поки ви заповнюєте форму.')}
-      ${todayBlock(s.today)}
+    const fac = UI.facOf(s.settings.side) !== 'dvv';
+    root.innerHTML = `${fac ? UI.deptHero() : head('Новий документ', 'Оберіть вид: бланк з’явиться одразу й оновлюватиметься, поки ви заповнюєте форму.')}
+      ${todayBlock(s.today)}${fac ? UI.deptWorks() : ''}
       ${s.drafts.length ? `<div class="group"><h2>Чернетки</h2></div><div class="list">${s.drafts.map((d) => `<div class="entry"><div class="t"><b>${esc(d.title)}</b><small>${esc(draftHint(d))}змінено ${esc(dt(d.updatedAt))}</small></div><button class="btn sm" data-draft="${esc(d.id)}">Продовжити</button><button class="btn sm ghost" data-drop="${esc(d.id)}" title="Видалити чернетку" aria-label="Видалити чернетку">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
-      <div class="tools"><input type="search" data-find placeholder="Знайти вид документа: догана, вирок, указ, НАК…" aria-label="Знайти вид документа"></div>
+      ${fac ? '<div class="group"><h2>Новий документ</h2></div>' : ''}<div class="tools"><input type="search" data-find placeholder="Знайти вид документа: ${fac ? 'рапорт, протокол, догана, наказ…' : 'догана, вирок, указ, НАК…'}" aria-label="Знайти вид документа"></div>
       <div data-tiles></div>`;
     // Часті: види, які ви підписували щонайменше двічі, найуживаніші спершу
     const used = new Map();
@@ -91,6 +41,7 @@
     for (const b of $$('[data-draft]', root)) b.onclick = () => { const d = s.drafts.find((x) => x.id === b.dataset.draft); UI.go('edit', { type: d.type, input: d.input, options: d.options, draftId: d.id }); };
     for (const b of $$('[data-drop]', root)) b.onclick = () => drop('drafts', b.dataset.drop, 'Видалити чернетку?', 'Набране в ній зникне.');
     wireToday(root, s.today);
+    if (fac) UI.wireHero(root);
   };
   // «Сьогодні»: строки, що минули або спливають протягом доби. Порожній блок не показується
   const TODAY_MAX = 8;
@@ -99,7 +50,7 @@
     for (const b of $$('[data-today]', root)) {
       b.onclick = async () => {
         const r = rows[Number(b.dataset.today)];
-        if (r.kind === 'doc') { UI.go('doc', { id: r.id }); return; }
+        if (r.kind === 'doc' || r.kind === 'folder') { UI.go(r.kind, { id: r.id }); return; }
         const c = (r.kind === 'pcase' ? UI.state.pcases : UI.state.cases).find((x) => x.id === r.id);
         if (c && (await (r.kind === 'pcase' ? UI.pcaseModal : UI.caseModal)(c))) { await UI.refresh(); UI.redraw(); }
       };
@@ -162,12 +113,12 @@
   };
 
   // ───────── документ ─────────
-  Pages.doc = async (root, { id }) => {
+  Pages.doc = async (root, { id, from = null }) => {
     const d = await UI.call('view', { id });
     if (!d) { UI.go('journal'); return; }
-    root.innerHTML = `<div class="doc"><section class="card pane desk"><div class="sheetbar hidden"><div class="grow" data-bar></div><button class="btn pri sm" data-ready>Готово</button></div><div class="scroll" data-desk></div></section><section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="До журналу" aria-label="До журналу">${UI.icon('back')}</button><h2>${esc(d.regNo)}</h2>${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : '<span class="chip ok">підписано</span>'}</div>
-      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
-      <div class="acts"><button class="btn pri" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
+    root.innerHTML = `<div class="doc"><section class="card pane desk"><div class="sheetbar hidden"><div class="grow" data-bar></div><button class="btn pri sm" data-ready>Готово</button></div><div class="scroll" data-desk></div></section><section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="${from ? 'Назад' : 'До журналу'}" aria-label="${from ? 'Назад' : 'До журналу'}">${UI.icon('back')}</button><h2>${esc(d.regNo)}</h2>${d.status === 'annulled' ? '<span class="chip bad">анульовано</span>' : '<span class="chip ok">підписано</span>'}</div>
+      <div class="scroll"><dl class="kv"><dt>Вид</dt><dd>${esc(d.typeName)}</dd><dt>Підписав</dt><dd>${esc(d.signerName)}</dd><dt>Дата</dt><dd>${esc(dt(d.publishedAt))}</dd>${d.verify ? `<dt>Код</dt><dd class="code">${esc(d.verify)}</dd>` : ''}${d.due && d.status === 'published' ? `<dt>Строк</dt><dd>${d.done ? 'виконано' : `до ${esc(dt(d.due))}`}</dd>` : ''}${d.channel ? `<dt>Канал</dt><dd><button class="link" data-chan># ${esc(d.channel.name)}</button></dd>` : ''}${d.folder ? `<dt>Справа</dt><dd><button class="link" data-folder>${esc(d.folder.no)}</button> ${esc(d.folder.title)}</dd>` : ''}${d.mail.state === 'wait' || d.mail.state === 'failed' ? `<dt>Discord</dt><dd>${d.mail.state === 'wait' ? 'надсилається' : `<span class="warntext">не надіслано: ${esc(d.mail.error)}</span>`}</dd>` : ''}${d.sent?.length ? `<dt>Опубліковано</dt><dd>${d.sent.map((x) => esc(x.name)).join('<br>')}</dd>` : ''}${d.annul ? `<dt>Анульовано</dt><dd>${esc(d.annul.docNo)}: ${esc(d.annul.reason)}</dd>` : ''}</dl>
+      <div class="acts">${d.channel?.live && d.mail.state === 'none' && d.status === 'published' ? `<button class="btn pri" data-a="mirror">${UI.icon('send')}Надіслати в # ${esc(d.channel.name)}</button>` : ''}<button class="btn${d.channel?.live ? '' : ' pri'}" data-a="publish">${UI.icon('send')}Опублікувати</button><button class="btn" data-a="arrange">${UI.icon('move')}Редагувати аркуш</button><button class="btn" data-a="png">${UI.icon('save')}Зберегти PNG</button><button class="btn" data-a="pdf">${UI.icon('save')}Зберегти PDF</button><span data-copy class="acts"></span>
         <button class="btn" data-a="text">${UI.icon('text')}Копіювати текст</button><button class="btn" data-a="print">${UI.icon('print')}Друк</button><button class="btn" data-a="folder">${UI.icon('folder')}Папка з документами</button>
         ${d.due && d.status === 'published' ? `<button class="btn" data-a="done">${UI.icon('check')}${d.done ? 'Повернути на контроль' : 'Позначити виконаним'}</button>` : ''}
         <button class="btn" data-a="no">${UI.icon('pen')}Змінити номер</button>${d.can.copy ? `<button class="btn" data-a="again">${UI.icon('copy')}Створити на основі цього</button>${UI.state.library ? `<button class="btn" data-a="share">${UI.icon('share')}Поділитися зразком</button>` : ''}` : ''}${d.can.annul ? `<button class="btn bad" data-a="annul">${UI.icon('stop')}Анулювати</button>` : ''}<button class="btn ghost" data-a="remove">${UI.icon('bin')}Видалити з журналу</button></div></div></section></div>`;
@@ -203,6 +154,7 @@
     const save = async (name) => { const r = await UI.call(name, { id }); if (r) UI.toast(r.count > 1 ? `Збережено аркушів: ${r.count}.` : 'Збережено.', { file: r.file }); };
     const acts = {
       publish: () => UI.publish(d, count), arrange,
+      mirror: async () => { if ((await UI.call('mirrorDoc', { id })) !== undefined) { UI.toast('Надсилаю в Discord.'); UI.redraw(); } },
       no: async () => {
         const yes = await UI.modal({
           title: `Змінити номер ${d.regNo}`, html: `<label class="f"><span class="l">Реєстраційний номер</span><input name="regNo" maxlength="40" value="${esc(d.regNo)}"><span class="h">Уже збережені файли й надіслані повідомлення не зміняться.</span></label>`,
@@ -232,14 +184,23 @@
         UI.go('doc', { id: act.id });
       },
       remove: async () => {
-        if (!(await UI.confirm(`Видалити ${d.regNo}?`, 'Документ зникне з журналу назавжди. Збережені файли PNG і PDF лишаться.', 'Видалити', true))) return;
-        if ((await UI.call('removeDoc', { id })) === undefined) return;
+        const posted = d.sent?.some((x) => x.msg);
+        let everywhere = false;
+        if (!(await UI.modal({
+          title: `Видалити ${d.regNo}?`, ok: 'Видалити', bad: true, onOk: (b) => { everywhere = $('input', b)?.checked === true; },
+          html: `<p>Документ зникне з журналу назавжди. Збережені файли PNG і PDF лишаться.</p>${posted ? '<label class="check"><input type="checkbox" checked><span>Прибрати й повідомлення з каналу Discord</span></label>' : ''}`,
+        }))) return;
+        if ((await UI.call('removeDoc', { id, everywhere })) === undefined) return;
         await UI.refresh();
-        UI.go('journal');
+        if (from) UI.go(...from); else UI.go('journal');
       },
     };
     for (const b of $$('[data-a]', root)) b.onclick = () => UI.busy(b, acts[b.dataset.a]);
-    $('[data-back]', root).onclick = () => UI.go('journal');
+    $('[data-back]', root).onclick = () => (from ? UI.go(...from) : UI.go('journal'));
+    const chan = $('[data-chan]', root);
+    if (chan) chan.onclick = () => UI.go('channel', { key: d.channel.key });
+    const file = $('[data-folder]', root);
+    if (file) file.onclick = () => UI.go('folder', { id: d.folder.id });
   };
 
   // ───────── справи ─────────
@@ -400,7 +361,7 @@
     root.innerHTML = `${head('Налаштування')}<div class="two">
       <div><form class="card" data-me style="margin-bottom:16px"><h2>Мій профіль</h2><p>${esc(UI.state.meta.sides[settings.side].full)}</p>${profileFields(settings.side)}<button class="btn pri">Зберегти</button></form>
       <section class="card" data-cast><h2>Персонажі</h2><p>Якщо граєте кількома персонажами в цьому органі. Журнал і нумерація спільні, підпис і печатка в кожного свої.</p>
-        ${(settings.cast?.[settings.side] ?? []).length ? `<div class="list" style="margin-bottom:12px">${settings.cast[settings.side].map((c) => `<div class="entry"><span class="t"><b>${esc(c.name)}</b><small>${esc(UI.posTitle(c))}</small></span><button class="btn sm" data-cast-go="${esc(c.id)}">Перейти</button><button class="btn sm ghost" data-cast-drop="${esc(c.id)}" title="Видалити персонажа" aria-label="Видалити персонажа">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
+        ${(settings.cast?.[settings.side] ?? []).length ? `<div class="list" style="margin-bottom:12px">${settings.cast[settings.side].map((c) => `<div class="entry"><span class="t"><b>${esc(c.name)}</b><small>${esc(UI.posTitle(c, settings.side))}</small></span><button class="btn sm" data-cast-go="${esc(c.id)}">Перейти</button><button class="btn sm ghost" data-cast-drop="${esc(c.id)}" title="Видалити персонажа" aria-label="Видалити персонажа">${UI.icon('bin')}</button></div>`).join('')}</div>` : ''}
         <button class="btn" data-a="cast">${UI.icon('plus')}Додати персонажа</button></section></div>
       <div><form class="card" data-set style="margin-bottom:16px"><h2>Бланк</h2><p>Де оприлюднюються документи. Ця фраза стоїть унизу бланка й у тексті судових рішень.</p>
         <label class="f"><span class="l">Підписано / оприлюднено</span><input name="phrase" maxlength="120" value="${esc(settings.phrase)}" placeholder="на Державному порталі штату NG"></label>

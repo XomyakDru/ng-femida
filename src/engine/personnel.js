@@ -88,7 +88,7 @@ const names = (list) => {
   return n.length <= 2 ? n.join(' та ') : `${n[0]} та ще ${n.length - 1} ${many(n.length - 1)}`;
 };
 const roll = (list, line) => list.map((r, i) => `${i + 1}) ${line(r)}`).join('; ');
-const more = (fields, hint) => F.list('more', 'Ще люди в цьому ж документі', fields, { maxRows: GROUP_MAX, hint });
+const more = (fields, hint) => F.list('more', 'Ще люди в цьому ж документі', fields, { maxRows: GROUP_MAX, hint, card: 'Також' });
 const from = (right) => F.sel('from', 'Посада особи', postOptions(POSTS), { req: true, allow: allowed(right) });
 const kindOf = (o) => F.sel('kind', 'Вид стягнення', Object.entries(REPRIMANDS).map(([k, r]) => [k, r.name]), { req: true, ...o });
 

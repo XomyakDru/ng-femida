@@ -117,11 +117,12 @@ async function start() {
   const notify = (title, body, doc = '') => call('notify', { title, body, doc: doc || null }).catch(() => {});
   let api;
   let scheduler;
+  let mirror;
   let rules;
   // Стан для системи: трей, автозапуск, вихід без вікна, коли нічого не лишилося
   const life = () => {
     if (!scheduler) return;
-    call('lifecycle', { pending: scheduler.pending().length, busy: active > 0 || scheduler.running, autostart: store.data.settings.autostart === true }).catch(() => {});
+    call('lifecycle', { pending: scheduler.pending().length, busy: active > 0 || scheduler.running || mirror.busy(), autostart: store.data.settings.autostart === true }).catch(() => {});
   };
   // Заплановане змінилося: перевірка часу, стан для системи, список на сторінці «Публікація»
   const changed = () => {
@@ -130,13 +131,13 @@ async function start() {
     life();
     push('jobs');
   };
-  ({ actions: api, scheduler, rules } = createApi({
+  ({ actions: api, scheduler, rules, mirror } = createApi({
     store, host, info, box: makeBox(secrets), notify, changed, request, update: () => update, lastError: () => lastError,
   }));
   api.installUpdate = async () => {
     if (!update) throw new UserError('Нової версії ще немає.');
     // Одна дія — це саме натискання
-    if (active > 1 || scheduler.running) throw new UserError('Зачекайте: застосунок ще надсилає документ.');
+    if (active > 1 || scheduler.running || mirror.running) throw new UserError('Зачекайте: застосунок ще надсилає документ.');
     await vfs.idle();
     await call('install_update');
   };
@@ -172,7 +173,7 @@ async function start() {
     // Після кожної дії — лише стан для системи: подія jobs тут перемальовувала б сторінку без кінця
     if (counts) life();
   });
-  await listen('tick', () => { if (scheduler.timer) scheduler.tick(); });
+  await listen('tick', () => { if (scheduler.timer) scheduler.tick(); mirror.tick(); });
   // Вихід: спершу дописати дані на диск
   await listen('quit', async () => { await vfs.idle(); await call('exit_app', { code: 0 }); });
   await listen('update', ({ payload: version }) => {
@@ -183,6 +184,9 @@ async function start() {
   const fresh = async () => { if (await rules.check()) push('rules'); };
   setTimeout(fresh, 15000);
   setInterval(fresh, 6 * 3600e3);
+  // Недодубльоване минулого разу; далі — разом із tick, а де його немає — за власним годинником
+  mirror.tick();
+  setInterval(() => mirror.tick(), 15000);
   changed();
   await call('core_ready');
   if (info.selftest) await selftest(info.selftest);

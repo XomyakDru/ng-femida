@@ -13,7 +13,11 @@
     plus: 'M12 5v14M5 12h14', book: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', scale: 'M12 4v16M7 20h10M5 8h14M5 8l-3 6a3 3 0 0 0 6 0zM19 8l-3 6a3 3 0 0 0 6 0z',
     people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
     gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5', swap: 'M4 8h14l-4-4M20 16H6l4 4', save: 'M12 4v11M7 11l5 5 5-5M5 20h14', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', print: 'M7 9V4h10v5M7 17H4v-8h16v8h-3M7 14h10v6H7z',
-    back: 'M14 6l-6 6 6 6', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM6 6l12 12', folder: 'M3 6h7l2 2h9v11H3z', check: 'M5 12.5l4.5 4.5L19 7.5', text: 'M5 6h14M5 12h14M5 18h9',
+    back: 'M14 6l-6 6 6 6', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM6 6l12 12', folder: 'M3 6h7l2 2h9v11H3z', home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5', hash: 'M9 4L7 20M17 4l-2 16M4.5 9h16M3.5 15h16', target: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v4M12 18v4M2 12h4M18 12h4',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', coin: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM14.5 9.3c-.6-.9-1.5-1.3-2.5-1.3-1.4 0-2.5.8-2.5 2s1.1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.4-2.5-1.3M12 6.5V8M12 16v1.5',
+    eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', shield: 'M12 3l7.5 2.5v6c0 4.5-3 7.5-7.5 9.5-4.5-2-7.5-5-7.5-9.5v-6z', truck: 'M2.5 6h11v10h-11zM13.5 9.5h4l3.5 3.5v3h-7.5M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+    heart: 'M12 20s-8-4.7-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.3 12 20 12 20zM6.5 12.5h3l1.5-3 2 5 1.5-2h3', mic: 'M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v3M9 20h6', plane: 'M10.5 13.5L3 10.5l1.5-1.5 8 .5 4.5-4.5c1-1 3-1.5 3.5-1s0 2.5-1 3.5L15 12l.5 8L14 21.5l-3-7.5-3 3v2.5L6.5 21l-1.5-3-3-1.5L3.5 15H6z',
+    chart: 'M5 20V10M12 20V4M19 20v-7M3 20h18', alert: 'M12 4l9 16H3zM12 10v4.5M12 17v.5', doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6', link: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1', wait: 'M7 3h10M7 21h10M8 3c0 5 8 5.5 8 9s-8 4-8 9M16 3c0 5-8 5.5-8 9s8 4 8 9', check: 'M5 12.5l4.5 4.5L19 7.5', text: 'M5 6h14M5 12h14M5 18h9',
   };
   UI.icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 
@@ -84,9 +88,15 @@
     return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
   };
   UI.opts = (list, value, empty = null) => `${empty === null ? '' : `<option value="">${esc(empty)}</option>`}${list.map(([v, l]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}`;
-  UI.posTitle = (p) => {
+  /** Коротко: «ВКР · НПУ», «Керівництво · НПУ», у ДВВ — назва органу. */
+  UI.unitTitle = (side) => { const s = UI.state.meta.sides[side]; return s.faction === 'dvv' ? s.name : `${UI.state.meta.factions[s.faction].name} · ${s.name}`; };
+  UI.posTitle = (p, side = '') => {
     if (p.position === 'other') return p.title;
-    const base = UI.state.meta.positions.find((x) => x.k === p.position)?.title ?? '';
+    const pos = UI.state.meta.positions.find((x) => x.k === p.position);
+    const base = pos?.title ?? '';
+    // Керівник підрозділу — разом із підрозділом: «Начальник ВКР»
+    const unit = UI.state.meta.sides[side];
+    if (pos?.of && unit?.mark) return `${pos.of} ${unit.gen}`;
     const m = p.position === 'dep_min' && UI.state.meta.ministries.find((x) => x.k === p.ministry);
     return m ? `${base} (${m.nick})` : base;
   };

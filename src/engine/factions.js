@@ -1,6 +1,7 @@
 // Державні організації штату NG: фракція → підрозділи → посади. Лише дані, без логіки документів (вона у faction-docs.js).
 // Звірено з законодавством на ng-gta5.com/laws 25.12.2026. ДВВ має власні посади й правила (positions.js).
 //
+// ink — колір бланка й печатки, accent — картки й оформлення застосунку.
 // Вид посади (kind): chief — керівник органу, deputy — його заступник, head — керівник підрозділу, vice — заступник керівника
 // підрозділу, tutor — інструктор, staff — особовий склад, trainee — навчання. Від виду залежить, які документи доступні.
 
@@ -12,10 +13,10 @@ const list = (prefix, kind, rows) => rows.map(([k, title]) => ({ key: `${prefix}
 // patrol — патруль і затримання, log — постачання, air — авіація, guard — режим, med — лікування, san — санітарія, news — медіа
 const FACTIONS = {
   dvv: {
-    name: 'ДВВ', full: 'Державна Виконавча Влада', about: 'Уряд, суд, прокуратура, адвокатура й державна охорона', laws: ['zakon-pro-derzhavnu-vykonavchu-vladu-dvv-ta-kabinet-ministriv-sh', 'vnutrishnii-statut-derzhavnoi-vykonavchoi-vlady-dvv-shtatu-ng'],
+    accent: '#8ea2ff', name: 'ДВВ', full: 'Державна Виконавча Влада', about: 'Уряд, суд, прокуратура, адвокатура й державна охорона', laws: ['zakon-pro-derzhavnu-vykonavchu-vladu-dvv-ta-kabinet-ministriv-sh', 'vnutrishnii-statut-derzhavnoi-vykonavchoi-vlady-dvv-shtatu-ng'],
   },
   npu: {
-    ink: '#1b3f8f', name: 'НПУ', full: 'Національна поліція', organ: 'НАЦІОНАЛЬНА ПОЛІЦІЯ УКРАЇНИ ШТАТУ NG', seal: 'НАЦІОНАЛЬНА ПОЛІЦІЯ', city: 'м. Лос-Сантос', of: 'Національної поліції України штату NG',
+    ink: '#1b3f8f', accent: '#5fb0ff', name: 'НПУ', full: 'Національна поліція', organ: 'НАЦІОНАЛЬНА ПОЛІЦІЯ УКРАЇНИ ШТАТУ NG', seal: 'НАЦІОНАЛЬНА ПОЛІЦІЯ', city: 'м. Лос-Сантос', of: 'Національної поліції України штату NG',
     about: 'Патруль, карний розшук, КОРД, внутрішня безпека, кадри й Академія', laws: ['zakon-pro-natsionalnu-politsiiu-ukrainy-npu-shtatu-ng', 'vnutrishnii-statut-npu', 'dystsyplinarnyi-statut-npu', 'systema-pidvyshchen-npu'],
     posts: [
       { key: 'npu_chief', title: 'Генерал Національної поліції України', kind: 'chief' },
@@ -45,7 +46,7 @@ const FACTIONS = {
     appeal: 'Генералу НПУ або Голові Національної поліції', suspendMax: 48, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету поліції',
   },
   ngu: {
-    ink: '#3f5a1e', name: 'НГУ', full: 'Національна гвардія', organ: 'НАЦІОНАЛЬНА ГВАРДІЯ УКРАЇНИ ШТАТУ NG', seal: 'НАЦІОНАЛЬНА ГВАРДІЯ', city: 'Форт-Занкудо', of: 'Національної гвардії України штату NG',
+    ink: '#3f5a1e', accent: '#b4d46a', name: 'НГУ', full: 'Національна гвардія', organ: 'НАЦІОНАЛЬНА ГВАРДІЯ УКРАЇНИ ШТАТУ NG', seal: 'НАЦІОНАЛЬНА ГВАРДІЯ', city: 'Форт-Занкудо', of: 'Національної гвардії України штату NG',
     about: 'Штаб, навчальний центр, ВСП, ССО, логістика й авіація', laws: ['zakon-pro-natsionalnu-hvardiiu-ukrainy-nhu-shtatu-ng', 'statut-nhu'],
     posts: [
       { key: 'ngu_chief', title: 'Командувач НГУ, генерал', kind: 'chief' }, { key: 'ngu_deputy', title: 'Перший заступник Командувача НГУ, полковник', kind: 'deputy' },
@@ -73,7 +74,7 @@ const FACTIONS = {
     appeal: 'вищому керівнику', suspendMax: 72, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету НГУ',
   },
   sbu: {
-    ink: '#0f5a63', name: 'СБУ', full: 'Служба безпеки', organ: 'СЛУЖБА БЕЗПЕКИ ШТАТУ NG', seal: 'СЛУЖБА БЕЗПЕКИ', city: 'м. Лос-Сантос', of: 'Служби безпеки штату NG',
+    ink: '#0f5a63', accent: '#4fe0d0', name: 'СБУ', full: 'Служба безпеки', organ: 'СЛУЖБА БЕЗПЕКИ ШТАТУ NG', seal: 'СЛУЖБА БЕЗПЕКИ', city: 'м. Лос-Сантос', of: 'Служби безпеки штату NG',
     about: 'ОРВ, АТЦ, «Альфа», економічна та внутрішня безпека, кадри', laws: ['zakon-pro-sluzhbu-bezpeky-ukrainy-sbu-shtatu-ng', 'vnutrishnii-statut-sbu', 'dystsyplinarni-stiahnennia-sbu', 'rehlament-provedennia-naboru-pryiomu-na-sluzhbu-ta-zvilnennia-v'],
     posts: [
       { key: 'sbu_chief', title: 'Голова Служби безпеки штату NG', kind: 'chief' }, { key: 'sbu_deputy', title: 'Заступник Голови Служби безпеки', kind: 'deputy' },
@@ -103,7 +104,7 @@ const FACTIONS = {
     appeal: 'Голові СБУ', suspendMax: 72, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету СБУ',
   },
   dbr: {
-    ink: '#7a4710', name: 'ДБР', full: 'Державне бюро розслідувань', organ: 'ДЕРЖАВНЕ БЮРО РОЗСЛІДУВАНЬ ШТАТУ NG', seal: 'БЮРО РОЗСЛІДУВАНЬ', city: 'м. Лос-Сантос', of: 'Державного бюро розслідувань штату NG',
+    ink: '#7a4710', accent: '#ffb35c', name: 'ДБР', full: 'Державне бюро розслідувань', organ: 'ДЕРЖАВНЕ БЮРО РОЗСЛІДУВАНЬ ШТАТУ NG', seal: 'БЮРО РОЗСЛІДУВАНЬ', city: 'м. Лос-Сантос', of: 'Державного бюро розслідувань штату NG',
     about: 'Слідство, спецоперації, обвинувальні акти', laws: ['zakon-pro-derzhavne-biuro-rozsliduvan-dbr-shtatu-ng', 'statut-dbr', 'dystsyplinarnyi-statut-dbr', 'systema-pidvyshchennia-dbr'],
     posts: [
       { key: 'dbr_chief', title: 'Директор ДБР', kind: 'chief' }, { key: 'dbr_deputy', title: 'Заступник Директора ДБР', kind: 'deputy' },
@@ -128,7 +129,7 @@ const FACTIONS = {
     appeal: 'Директору ДБР', suspendMax: 48, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету ДБР',
   },
   dvk: {
-    ink: '#3d4654', name: 'ДВК', full: 'Державна виправна колонія', organ: 'ДЕРЖАВНА ВИПРАВНА КОЛОНІЯ ШТАТУ NG', seal: 'ВИПРАВНА КОЛОНІЯ', city: 'Державна виправна колонія', of: 'Державної виправної колонії штату NG',
+    ink: '#3d4654', accent: '#c5ccd8', name: 'ДВК', full: 'Державна виправна колонія', organ: 'ДЕРЖАВНА ВИПРАВНА КОЛОНІЯ ШТАТУ NG', seal: 'ВИПРАВНА КОЛОНІЯ', city: 'Державна виправна колонія', of: 'Державної виправної колонії штату NG',
     about: 'Нагляд, конвой, режим, прийом і звільнення засуджених', laws: ['zakon-pro-derzhavnu-vypravnu-koloniiu-dvk', 'vnutrishnii-statut-dvk', 'dystsyplinarnyi-statut-dvk', 'etapy-pidvyshchennia-dvk'],
     posts: [
       { key: 'dvk_chief', title: 'Начальник ДВК, генерал-майор внутрішньої служби', kind: 'chief' }, { key: 'dvk_deputy', title: 'Перший заступник начальника ДВК, полковник внутрішньої служби', kind: 'deputy' },
@@ -158,7 +159,7 @@ const FACTIONS = {
     appeal: 'керівнику вищого рівня', suspendMax: 72, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету установи',
   },
   emd: {
-    ink: '#a3262f', name: 'ЕМД', full: 'Екстрена медична допомога', organ: 'ЕКСТРЕНА МЕДИЧНА ДОПОМОГА ШТАТУ NG', seal: 'ЕКСТРЕНА МЕДДОПОМОГА', city: 'м. Лос-Сантос', of: 'Екстреної медичної допомоги штату NG',
+    ink: '#a3262f', accent: '#ff7d86', name: 'ЕМД', full: 'Екстрена медична допомога', organ: 'ЕКСТРЕНА МЕДИЧНА ДОПОМОГА ШТАТУ NG', seal: 'ЕКСТРЕНА МЕДДОПОМОГА', city: 'м. Лос-Сантос', of: 'Екстреної медичної допомоги штату NG',
     about: 'Медкарти, довідки, рецепти, накази Головного лікаря', laws: ['zakon-pro-okhoronu-zdorov-ia-ta-diialnist-ekstrenoi-medychnoi-do', 'vnutrishnii-statut-emd'],
     posts: [
       { key: 'emd_chief', title: 'Головний лікар ЕМД', kind: 'chief' }, { key: 'emd_deputy', title: 'Заступник головного лікаря ЕМД', kind: 'deputy' },
@@ -185,7 +186,7 @@ const FACTIONS = {
     appeal: 'Головному лікарю', suspendMax: 72, sanctions: ['remark', 'written', 'strict', 'fine'], budget: 'бюджету ЕМД',
   },
   tsn: {
-    ink: '#5b2a91', name: 'ТСН', full: 'Телевізійна служба новин', organ: 'ТЕЛЕВІЗІЙНА СЛУЖБА НОВИН ШТАТУ NG', seal: 'СЛУЖБА НОВИН', city: 'м. Лос-Сантос', of: 'Телевізійної служби новин штату NG',
+    ink: '#5b2a91', accent: '#d08bff', name: 'ТСН', full: 'Телевізійна служба новин', organ: 'ТЕЛЕВІЗІЙНА СЛУЖБА НОВИН ШТАТУ NG', seal: 'СЛУЖБА НОВИН', city: 'м. Лос-Сантос', of: 'Телевізійної служби новин штату NG',
     about: 'Ефіри, реклама, запити, редакційні посвідчення', laws: ['zakon-pro-media-shtatu-ng', 'vnutrishniy-statut-tsn', 'air-code3', 'air-code4'],
     posts: [
       { key: 'tsn_chief', title: 'Директор ТСН', kind: 'chief' }, { key: 'tsn_deputy', title: 'Заступник директора ТСН', kind: 'deputy' },

@@ -1,5 +1,6 @@
 // Куди публікувати: вебхуки Discord (надсилає застосунок) і сторінки, які людина відкриває у своєму акаунті.
 const { must, clean, now } = require('./util');
+const { channelsOf } = require('./channels');
 
 const KINDS = ['webhook', 'discord', 'forum'];
 const WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,22})\/([\w-]{20,120})(?:\?thread_id=(\d{15,22}))?$/;
@@ -30,26 +31,33 @@ class Targets {
   /** Для інтерфейсу: адреса вебхука назовні не виходить. */
   list() {
     const { side } = this.store.data.settings;
-    return this.store.list('targets').filter((t) => t.side === side).map(({ secret, ...t }) => ({ ...t, ready: t.kind !== 'webhook' || Boolean(secret) }));
+    return this.store.list('targets').filter((t) => t.side === side).map(({ secret, threads, ...t }) => ({ ...t, ready: t.kind !== 'webhook' || Boolean(secret) }));
   }
 
-  save({ id, kind, name, url, text, thread, types, on, author, avatar }) {
+  /**
+   * channel — канал підрозділу (channels.js), який це місце дублює; auto — документи йдуть сюди самі одразу після підписання;
+   * forum (чи форум це) і threads (гілка людини) дізнається mirror.js з відповідей Discord.
+   */
+  save({ id, kind, name, url, text, thread, types, on, author, avatar, channel, auto }) {
     must(KINDS.includes(kind), 'Оберіть, куди публікувати.');
     const old = id ? this.get(id) : null;
     const title = clean(name, 80);
     must(title, 'Впишіть назву — так ви впізнаєте це місце у списку.');
     const raw = clean(url, 500);
-    const row = { kind, name: title, url: '', text: clean(text, 4000), thread: clean(thread, 100), types: Array.isArray(types) ? types.map((x) => clean(x, 40)).filter(Boolean) : [], on: Boolean(on), secret: null, author: '', avatar: '' };
+    const row = { kind, name: title, url: '', text: clean(text, 4000), thread: clean(thread, 100), types: Array.isArray(types) ? types.map((x) => clean(x, 40)).filter(Boolean) : [], on: Boolean(on), secret: null, author: '', avatar: '', auto: false, channel: '', forum: old?.forum ?? null, threads: old?.threads ?? {} };
     if (kind === 'webhook') {
       row.author = clean(author, 80);
       row.avatar = clean(avatar, 500);
+      row.auto = auto === true;
+      row.channel = channelsOf(this.store.data.settings.side).some((c) => c.key === channel) ? channel : '';
       must(!row.avatar || PAGE.test(row.avatar), 'Аватар: потрібне посилання на зображення, що починається з https://');
       // Порожнє поле під час зміни — адреса лишається та сама
       if (!raw && old?.kind === 'webhook' && old.secret) row.secret = old.secret;
       else {
         const hook = webhookUrl(raw);
         must(hook, 'Впишіть адресу вебхука або увійдіть через Discord. Адреса починається з https://discord.com/api/webhooks/');
-        row.secret = this.box.lock(hook);
+        // Інший канал — інші гілки
+        Object.assign(row, { secret: this.box.lock(hook), forum: null, threads: {} });
       }
     } else {
       must(kind !== 'discord' || CHANNEL.test(raw), 'Потрібне посилання на канал Discord: правий клік на каналі → «Копіювати посилання».');
@@ -68,9 +76,9 @@ class Targets {
     return url;
   }
 
-  /** Позначка в документі: де й коли опубліковано. */
-  mark(doc, id) {
-    doc.sent = [...(doc.sent ?? []).filter((x) => x.target !== id), { target: id, name: this.get(id).name, at: now() }];
+  /** Позначка в документі: де й коли опубліковано; at — повідомлення й гілка Discord, щоб згодом його оновити. */
+  mark(doc, id, at = null) {
+    doc.sent = [...(doc.sent ?? []).filter((x) => x.target !== id), { target: id, name: this.get(id).name, at: now(), ...(at?.id ? { msg: at.id, thread: at.thread } : {}) }];
     this.store.save();
   }
 }

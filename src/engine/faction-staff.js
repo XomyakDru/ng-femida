@@ -89,8 +89,8 @@ const STAFF = [
     key: 'f_rank', title: 'Підвищення або пониження у званні', in: '*', law: `${STATUTE}; система підвищень`, lawOf: lawBy('promote'),
     fields: [
       F.sel('action', 'Рішення', [['up', 'Чергове підвищення'], ['early', 'Дострокове підвищення'], ['down', 'Пониження']], { req: true, value: 'up' }),
-      person('Кого'), rank('from', 'Теперішнє звання або посада'), rank('to', 'Нове звання або посада', ANY, { req: true }),
-      F.area('basis', 'Підстава: що виконано або що порушено', { req: true, rows: 3 }),
+      person('Кого'), rank('from', 'Теперішнє звання або посада', ANY, { card: 'Було' }), rank('to', 'Нове звання або посада', ANY, { req: true }),
+      F.area('basis', 'Підстава: що виконано або що порушено', { req: true, rows: 3, card: 'Підстава' }),
       more([F.citizen('person', 'Кого ще', { req: true }), rank('to', 'Нове звання або посада', ANY, { req: true })], 'Груповий наказ: та сама підстава, звання в кожного своє'),
     ],
     validate: (f, a) => {
@@ -151,7 +151,7 @@ const STAFF = [
       F.datetime('at', 'Коли сталося'),
       F.area('facts', 'Що встановлено', { req: true, rows: 4 }),
       F.text('evidence', 'Докази', { req: true, suggest: ['Відеозапис боді-камери', 'Службовий рапорт', 'Свідчення очевидців', 'Висновок службової перевірки'] }),
-      F.text('workoff', 'Норматив для дострокового зняття', { suggest: suggest('workoff') }),
+      F.text('workoff', 'Норматив для дострокового зняття', { suggest: suggest('workoff'), card: 'Зняти достроково за' }),
       proofs(),
     ],
     validate: (f, a) => {
@@ -186,7 +186,7 @@ const STAFF = [
     fields: [
       F.sel('action', 'Рішення', [['lift', 'Зняти достроково: норматив виконано'], ['cancel', 'Скасувати за скаргою'], ['expire', 'Погасити: минуло 7 днів']], { req: true }),
       person('З кого'), F.sel('kind', 'Вид стягнення', KINDS.slice(0, 3), { req: true, value: 'written' }), F.text('repNo', 'Номер наказу про стягнення', { max: 40, hint: 'Напр.: НАК-012' }),
-      F.area('basis', 'Що виконано або чому скасовано', { rows: 3, optionalIf: (out) => out.action === 'expire', req: true }),
+      F.area('basis', 'Що виконано або чому скасовано', { rows: 3, optionalIf: (out) => out.action === 'expire', req: true, card: 'Обставини' }),
       proofs(),
     ],
     titleOf: (f) => `Про ${f.action === 'cancel' ? 'скасування' : 'зняття'} стягнення: ${f.person.name}`,
@@ -217,7 +217,7 @@ const STAFF = [
       person('Кого'), F.text('post', 'Звання та посада', { max: 120 }), F.text('ground', 'Підстава', { req: true, suggest: GROUNDS }), F.area('details', 'Обставини', { rows: 3 }),
       F.sel('ban', 'Обмеження', [['none', 'Без обмежень'], ['inner', 'Повторне прийняття — не раніше ніж через … днів'], ['state', 'Подання до Міністерства юстиції про Чорний список']], { value: 'none' }),
       F.num('days', 'Через скільки днів', { req: true, min: 1, max: 365, value: 30, showIf: { k: 'ban', v: 'inner' } }),
-      F.bool('gear', 'Зброю, форму, посвідчення й майно здано'),
+      F.bool('gear', 'Зброю, форму, посвідчення й майно здано', { card: 'Майно здано' }),
       more([F.citizen('person', 'Кого ще', { req: true })], 'Груповий наказ: та сама підстава'),
     ],
     titleOf: (f) => `Про звільнення ${names(everyone(f).map((r) => r.person))}`,
@@ -279,9 +279,9 @@ const ORDERS = [
     heading: () => ['НАКАЗ'],
     fields: [
       F.text('title', 'Назва', { req: true, hint: 'Про …', suggest: ['Про посилене патрулювання', 'Про загальне шикування', 'Про порядок подання звітів', 'Про проведення атестації', 'Про розподіл обов’язків'] }),
-      F.text('basis', 'Підстава у вступі', { hint: 'Порожньо — посилання на статут органу' }),
+      F.text('basis', 'Підстава у вступі', { hint: 'Порожньо — посилання на статут органу', card: false }),
       F.area('points', 'Наказую (кожен пункт — з нового рядка)', { req: true, rows: 8 }),
-      F.sel('control', 'Контроль за виконанням', [['self', 'Залишаю за собою'], ['deputy', 'Покладаю на заступника'], ['heads', 'Покладаю на начальників підрозділів'], ['none', 'Без цього пункту']], { value: 'self' }),
+      F.sel('control', 'Контроль за виконанням', [['self', 'Залишаю за собою'], ['deputy', 'Покладаю на заступника'], ['heads', 'Покладаю на начальників підрозділів'], ['none', 'Без цього пункту']], { value: 'self', card: false }),
     ],
     titleOf: (f) => f.title,
     body: (f, a) => [`${self(a)}, ${f.basis ? `${f.basis.replace(/[,.]+$/, '')},` : `відповідно до ${a.fac.refs.order},`} **наказую:**`, ...points(f.points, [
@@ -307,7 +307,7 @@ const ORDERS = [
     key: 'f_letter', group: 'f_orders', title: 'Службовий лист або запит', in: '*', by: CMD, law: 'ст. 38 Закону про державні документи',
     heading: (f) => [f.hours ? 'СЛУЖБОВИЙ ЗАПИТ' : 'СЛУЖБОВИЙ ЛИСТ'],
     tracker: (f) => (f.hours ? f.hours * H : null),
-    fields: [F.text('org', 'Кому: орган або посадова особа', { req: true, suggest: orgs }), F.text('subject', 'Тема', { req: true }), kf(), F.area('text', 'Зміст', { req: true, rows: 7 }), F.num('hours', 'Відповідь протягом, годин', { min: 1, max: 168, hint: 'Порожньо — звичайний лист без строку' })],
+    fields: [F.text('org', 'Кому: орган або посадова особа', { req: true, suggest: orgs, card: 'Кому' }), F.text('subject', 'Тема', { req: true }), kf(), F.area('text', 'Зміст', { req: true, rows: 7 }), F.num('hours', 'Відповідь протягом, годин', { min: 1, max: 168, hint: 'Порожньо — звичайний лист без строку' })],
     titleOf: (f) => f.subject,
     body: (f) => [kv('Кому', f.org), kv('Справа', f.kf), ...paras(f.text), f.hours ? `Відповідь просимо надати протягом ${f.hours} год з моменту отримання.` : null],
   }),
@@ -315,9 +315,9 @@ const ORDERS = [
     key: 'f_ban', group: 'f_orders', title: 'Подання про внесення до Чорного списку', in: ['lead', 'hr'], by: HEADS, law: 'ст. 33 Закону про ДВВ; рішення ухвалює Міністерство юстиції',
     heading: () => ['ПОДАННЯ', 'до Міністерства юстиції'],
     fields: [
-      person('Щодо кого'), F.text('post', 'Звання та посада до звільнення', { max: 120 }),
-      F.sel('ground', 'Підстава за статтею 33.3', ['Звільнення за корупційний чи тяжкий злочин', 'Зрада інтересам служби', 'Відкритий напад на органи влади', 'Неодноразове злісне порушення трудової дисципліни'], { req: true, data: true }),
-      F.area('text', 'Обставини', { req: true, rows: 4 }), F.text('basisNo', 'Наказ про звільнення або інший документ', { req: true, hint: 'Номер і дата' }), F.num('days', 'Пропонований строк, днів (порожньо — безстроково)', { min: 1, max: 365 }), proofs(),
+      person('Щодо кого'), F.text('post', 'Звання та посада до звільнення', { max: 120, card: 'Посада до звільнення' }),
+      F.sel('ground', 'Підстава за статтею 33.3', ['Звільнення за корупційний чи тяжкий злочин', 'Зрада інтересам служби', 'Відкритий напад на органи влади', 'Неодноразове злісне порушення трудової дисципліни'], { req: true, data: true, card: 'Підстава' }),
+      F.area('text', 'Обставини', { req: true, rows: 4 }), F.text('basisNo', 'Наказ про звільнення або інший документ', { req: true, hint: 'Номер і дата', card: 'Документ' }), F.num('days', 'Пропонований строк, днів (порожньо — безстроково)', { min: 1, max: 365 }), proofs(),
     ],
     titleOf: (f) => `Про внесення ${f.person.name} до Чорного списку`,
     body: (f, a) => [
@@ -330,9 +330,9 @@ const ORDERS = [
     key: 'f_money', group: 'f_orders', title: 'Фінансовий звіт за тиждень', in: ['lead'], by: TOP, law: 'ст. 22.2 Закону про ДВВ: щотижня до Міністерства фінансів',
     heading: () => ['ФІНАНСОВИЙ ЗВІТ'],
     fields: [
-      F.date('from', 'Період: з', { req: true }), F.date('till', 'по', { req: true }), F.money('start', 'Залишок на початок', { min: 0 }), F.money('income', 'Надходження', { min: 0 }),
+      F.date('from', 'Період: з', { req: true, card: 'Початок періоду' }), F.date('till', 'по', { req: true, card: 'Кінець періоду' }), F.money('start', 'Залишок на початок', { min: 0 }), F.money('income', 'Надходження', { min: 0 }),
       F.list('rows', 'Витрати', [F.text('name', 'Стаття', { req: true, suggest: ['Премії особовому складу', 'Заробітна плата', 'Постачання', 'Спорядження', 'Пальне', 'Заходи'] }), F.money('sum', 'Сума', { req: true, min: 0 })], { req: true, maxRows: 20, hint: 'ДБР подає лише загальну суму, без списків і чисельності (ст. 1.1 Закону про ДБР)' }),
-      F.num('people', 'Скільком людям виплачено премії', { min: 0 }), F.area('note', 'Примітки', { rows: 3 }),
+      F.num('people', 'Скільком людям виплачено премії', { min: 0, card: 'Премій, осіб' }), F.area('note', 'Примітки', { rows: 3 }),
     ],
     validate: (f) => must(f.till >= f.from, 'Кінець періоду раніше за початок.'),
     titleOf: (f) => `За період ${day(f.from)} – ${day(f.till)}`,
@@ -385,8 +385,8 @@ const SERVICE = [
       unit('unit', 'До якого підрозділу', { req: true, showIf: is('move') }), F.sel('why', 'Причина', [['own', 'За власним бажанням'], ['org', 'Переведення до іншого органу']], { req: true, value: 'own', showIf: is('resign') }), F.text('org', 'Куди', { suggest: orgs, showIf: { k: 'why', v: 'org' } }),
       F.text('repNo', 'Номер наказу про догану', { max: 40, showIf: is('lift') }), F.money('sum', 'Яку суму просите', { min: 1, showIf: is('bonus') }), F.text('legend', 'Легенда', { showIf: is('cover'), hint: 'Ім’я та роль під прикриттям' }), kf({ showIf: is('cover', 'event') }),
       F.datetime('at', 'Коли сталося', { showIf: is('explain', 'event') }), F.text('place', 'Де', { showIf: is('explain', 'event') }), F.text('subject', 'Тема', { req: true, showIf: is('other') }),
-      F.area('text', 'Що виконано, причина або обставини', { req: true, rows: 6, hint: 'Для підвищення, премії та зняття догани кожен рядок стане окремим пунктом' }),
-      F.bool('gear', 'Зброю, спецзасоби, форму й посвідчення здано', { showIf: is('resign') }), proofs(),
+      F.area('text', 'Що виконано, причина або обставини', { req: true, rows: 6, hint: 'Для підвищення, премії та зняття догани кожен рядок стане окремим пунктом', card: 'Зміст' }),
+      F.bool('gear', 'Зброю, спецзасоби, форму й посвідчення здано', { showIf: is('resign'), card: 'Майно здано' }), proofs(),
     ],
     validate: (f) => {
       if (f.kind === 'leave') { must(f.till >= f.from, 'Останній день раніше за перший.'); must(span(f.from, f.till) <= 7, 'Відпустка — не довше 7 календарних днів поспіль (ст. 19 Трудового кодексу).'); }
@@ -408,9 +408,9 @@ const SERVICE = [
     key: 'f_report', group: 'f_service', title: 'Звіт про роботу', in: '*', by: ANY, law: 'ст. 38 Закону про державні документи; підстава для премії — звіт за тиждень',
     heading: () => ['ЗВІТ ПРО РОБОТУ'],
     fields: [
-      F.date('from', 'Період: з', { req: true }), F.date('till', 'по', { req: true }),
+      F.date('from', 'Період: з', { req: true, card: 'Початок періоду' }), F.date('till', 'по', { req: true, card: 'Кінець періоду' }),
       F.list('rows', 'Показники', [F.text('what', 'Що', { req: true, suggest: metrics }), F.num('n', 'Скільки', { min: 0 })], { maxRows: 15, value: (me) => metrics(me).map((what) => ({ what })), hint: 'Рядки без кількості у звіт не потраплять' }),
-      F.area('text', 'Що зроблено', { req: true, rows: 5 }), F.area('next', 'Плани або проблемні питання', { rows: 3 }), proofs(),
+      F.area('text', 'Що зроблено', { req: true, rows: 5 }), F.area('next', 'Плани або проблемні питання', { rows: 3, card: 'Плани' }), proofs(),
     ],
     validate: (f) => must(f.till >= f.from, 'Кінець періоду раніше за початок.'),
     titleOf: (f) => (f.from === f.till ? `За ${day(f.from)}` : `За період ${day(f.from)} – ${day(f.till)}`),
@@ -468,7 +468,7 @@ const SCHOOL = [
     key: 'f_interview', group: 'f_school', title: 'Висновок співбесіди', in: ['hr', 'swat', 'lead'], by: CORE, law: 'ст. 7 Трудового кодексу', lawOf: lawBy('hire', 'ст. 7 Трудового кодексу'),
     heading: () => ['ВИСНОВОК', 'за результатами співбесіди'],
     fields: [
-      person('Кандидат'), F.text('for', 'На яку посаду або до якого підрозділу', { req: true }), F.checks('papers', 'Перевірено документи', PAPERS), F.text('before', 'Попередня служба, досвід'), F.area('text', 'Що з’ясовано', { req: true, rows: 5 }),
+      person('Кандидат'), F.text('for', 'На яку посаду або до якого підрозділу', { req: true, card: 'Куди' }), F.checks('papers', 'Перевірено документи', PAPERS), F.text('before', 'Попередня служба, досвід'), F.area('text', 'Що з’ясовано', { req: true, rows: 5 }),
       F.sel('verdict', 'Висновок', [['yes', 'Рекомендувати до прийняття'], ['reserve', 'Зарахувати до кадрового резерву'], ['no', 'Відмовити']], { req: true }), F.text('why', 'Обґрунтування'),
     ],
     titleOf: (f) => `Кандидат: ${f.person.name}`,

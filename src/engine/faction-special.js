@@ -17,7 +17,7 @@ const GUARD = [
     key: 'd_intake', title: 'Акт прийому засудженого', in: ['guard'], law: 'ст. 11 Закону про ДВК: повний обшук і реєстрація кожного',
     heading: () => ['АКТ', 'прийому до установи'],
     fields: [
-      convict(), at('Коли прийнято'), F.text('org', 'Хто доставив: орган і посадова особа', { req: true, hint: 'Напр.: НПУ, сержант …' }), F.text('basis', 'Підстава: вирок або постанова', { req: true, hint: 'Номер і дата' }), articles(), term(), F.datetime('till', 'Кінець строку', { link: 'due' }), F.text('cell', 'Блок і камера', { req: true, link: 'cell' }),
+      convict(), at('Коли прийнято'), F.text('org', 'Хто доставив: орган і посадова особа', { req: true, hint: 'Напр.: НПУ, сержант …', card: 'Хто доставив' }), F.text('basis', 'Підстава: вирок або постанова', { req: true, hint: 'Номер і дата', card: 'Підстава' }), articles(), term(), F.datetime('till', 'Кінець строку', { link: 'due' }), F.text('cell', 'Блок і камера', { req: true, link: 'cell' }),
       F.bool('search', 'Повний обшук проведено (ст. 11.2)', { req: true }), F.bool('base', 'Внесено до бази даних ДВК (ст. 11.2)', { req: true }), seized('Вилучено як контрабанду'), F.text('state', 'Стан здоров’я', { req: true, value: 'Скарг немає' }), F.text('note', 'Особливі відмітки'), proofs(),
     ],
     titleOf: (f) => f.person.name,
@@ -39,7 +39,7 @@ const GUARD = [
   guard({
     key: 'd_cell', title: 'Рішення про поміщення до ДІЗО', in: ['guard', 'lead'], by: CMD, law: 'ст. 7 Закону про ДВК: до 10 хвилин',
     heading: () => ['РІШЕННЯ', 'про поміщення до дисциплінарного ізолятора'],
-    fields: [convict(), F.sel('ground', 'Підстава (ст. 7.2)', ['Бійка', 'Зберігання контрабанди', 'Спроба підкупу офіцера', 'Непокора'], { req: true, data: true }), F.area('facts', 'Обставини', { req: true, rows: 3 }), at('Початок'), F.num('min', 'Строк, хвилин', { req: true, min: 1, max: 10, value: 10 }), F.num('left', 'Скільки лишилося до кінця покарання, хвилин', { min: 0 }), proofs()],
+    fields: [convict(), F.sel('ground', 'Підстава (ст. 7.2)', ['Бійка', 'Зберігання контрабанди', 'Спроба підкупу офіцера', 'Непокора'], { req: true, data: true }), F.area('facts', 'Обставини', { req: true, rows: 3 }), at('Початок'), F.num('min', 'Строк, хвилин', { req: true, min: 1, max: 10, value: 10 }), F.num('left', 'Скільки лишилося до кінця покарання, хвилин', { min: 0, card: 'Лишилося, хвилин' }), proofs()],
     validate: (f) => must(f.left === null || f.min <= f.left, 'ДІЗО — не довше за невідбуту частину строку (ст. 7.1 Закону про ДВК).'),
     titleOf: (f) => f.person.name,
     body: (f, a) => [...sec('Обставини', kv('Засуджений', who(f.person)), kv('Підстава', f.ground), paras(f.facts)), `${self(a)}, відповідно до статті 7 Закону про ДВК **вирішую:**`, ...numbered([`Помістити засудженого до дисциплінарного ізолятора строком на ${f.min ?? 10} хв, з ${when(f.at)}.`, 'Вести спостереження та відеозапис; за потреби викликати медичного працівника.', 'Копію рішення долучити до особової справи.'])],
@@ -56,7 +56,7 @@ const GUARD = [
     heading: (f) => [f.alone ? 'ПОСТАНОВА' : 'ПОДАННЯ', 'про умовно-дострокове звільнення'],
     fields: [
       convict(), articles(), term(), F.text('served', 'Відбуто', { req: true }), F.area('text', 'Обґрунтування', { req: true, rows: 4, hint: 'Поведінка, праця, відсутність порушень' }), F.text('prosecutor', 'Черговий прокурор', { hint: 'Кого викликано через рацію департаменту' }),
-      F.bool('alone', 'Прокурор не відповів за 3 хвилини або не прибув за 5 — зафіксовано на відео (ст. 9 ч. 3)'), F.datetime('called', 'Коли надіслано виклик', { req: true, showIf: { k: 'alone', v: true } }), proofs(),
+      F.bool('alone', 'Прокурор не відповів за 3 хвилини або не прибув за 5 — зафіксовано на відео (ст. 9 ч. 3)', { card: 'Без прокурора' }), F.datetime('called', 'Коли надіслано виклик', { req: true, showIf: { k: 'alone', v: true } }), proofs(),
     ],
     validate: (f, a) => {
       must(!f.alone || TOP.includes(a.kind), 'Без прокурора постанову про УДЗ підписує лише Начальник ДВК або його заступник (ст. 9 Закону про ДВК).');
@@ -120,7 +120,7 @@ const MED = [
   med({
     key: 'm_sick', index: 'ДОВ', title: 'Довідка про тимчасову непрацездатність', in: ['med'], law: 'ст. 8 Закону про охорону здоров’я: до 7 календарних днів',
     heading: () => ['МЕДИЧНА ДОВІДКА', 'про тимчасову непрацездатність'],
-    fields: [patient(), F.text('work', 'Місце служби або роботи'), F.text('cause', 'Причина', { req: true, link: 'summary', hint: 'Без подробиць: травма, застуда, відновлення після операції' }), F.date('from', 'Звільнено від обов’язків з', { req: true }), F.date('till', 'по', { req: true }), F.area('advice', 'Рекомендації', { rows: 2 })],
+    fields: [patient(), F.text('work', 'Місце служби або роботи'), F.text('cause', 'Причина', { req: true, link: 'summary', hint: 'Без подробиць: травма, застуда, відновлення після операції' }), F.date('from', 'Звільнено від обов’язків з', { req: true }), F.date('till', 'по', { req: true, card: 'Кінець періоду' }), F.area('advice', 'Рекомендації', { rows: 2 })],
     validate: (f) => {
       must(f.till >= f.from, 'Кінець раніше за початок.');
       must(Math.round((f.till - f.from) / D) + 1 <= 7, 'Довідка — не довше ніж на 7 календарних днів (ст. 8.1 Закону про охорону здоров’я).');
@@ -171,7 +171,7 @@ const MED = [
   med({
     key: 'm_para', index: 'ЛІЦ', title: 'Ліцензія парамедика', in: ['emd_lead'], by: TOP, restricted: false, cls: undefined, look: 'card', law: 'ст. 23.1 Закону про державні документи: МОЗ та Головний лікар',
     heading: () => ['ЛІЦЕНЗІЯ', 'на діяльність парамедика'],
-    fields: [person('Кому видано'), F.text('card', 'Медична карта', { req: true, hint: 'Номер і строк дії' }), F.text('exam', 'Іспит', { req: true, value: 'Іспит із першої допомоги складено' }), F.text('approved', 'Погодження Міністерства охорони здоров’я', { req: true, hint: 'Посада, ім’я, документ' }), F.date('till', 'Дійсна до', { req: true })],
+    fields: [person('Кому видано'), F.text('card', 'Медична карта', { req: true, hint: 'Номер і строк дії' }), F.text('exam', 'Іспит', { req: true, value: 'Іспит із першої допомоги складено' }), F.text('approved', 'Погодження Міністерства охорони здоров’я', { req: true, hint: 'Посада, ім’я, документ', card: 'Погоджено МОЗ' }), F.date('till', 'Дійсна до', { req: true })],
     validate: (f) => must(f.till > now(), 'Строк дії має бути в майбутньому.'),
     titleOf: (f) => f.person.name,
     body: (f) => ['Надає право на діяльність парамедика в штаті NG.', kv('Власник', who(f.person)), kv('Медична карта', f.card), kv('Підтвердження', f.exam), kv('Погоджено МОЗ', f.approved), kv('Дійсна до', day(f.till)), 'Ліцензія іменна, передавати її іншій особі заборонено (ст. 57 Закону про державні документи).'],
@@ -191,7 +191,7 @@ const MEDIA = [
   media({
     key: 't_ad', title: 'Замовлення на рекламу', in: ['news', 'lead', 'tsn_kef'], law: 'ст. 10 Закону про медіа; Внутрішній статут ТСН: лише для зареєстрованих організацій',
     heading: () => ['ЗАМОВЛЕННЯ', 'на розміщення реклами'],
-    fields: [F.text('title', 'Замовник', { req: true, link: 'title', hint: 'Назва організації' }), F.text('regNo', 'Реєстраційний номер', { req: true, hint: 'Реклама — лише для зареєстрованих організацій' }), F.citizen('person', 'Представник', { req: true, link: 'person', passport: false }), F.sel('kind', 'Де', ['Стрічка оголошень', 'Рекламний блок в ефірі', 'Окремий рекламний ефір', 'Репортаж'], { req: true, data: true }), F.date('from', 'З', { req: true }), F.date('till', 'По', { req: true }), F.num('n', 'Скільки виходів', { req: true, min: 1, value: 1 }), F.area('text', 'Текст реклами', { req: true, rows: 5 }), F.money('sum', 'Вартість', { req: true, min: 1 }), F.bool('ok', 'Забороненої інформації немає (ст. 10.1 Закону про медіа)', { req: true })],
+    fields: [F.text('title', 'Замовник', { req: true, link: 'title', hint: 'Назва організації' }), F.text('regNo', 'Реєстраційний номер', { req: true, hint: 'Реклама — лише для зареєстрованих організацій' }), F.citizen('person', 'Представник', { req: true, link: 'person', passport: false }), F.sel('kind', 'Де', ['Стрічка оголошень', 'Рекламний блок в ефірі', 'Окремий рекламний ефір', 'Репортаж'], { req: true, data: true }), F.date('from', 'З', { req: true }), F.date('till', 'По', { req: true }), F.num('n', 'Скільки виходів', { req: true, min: 1, value: 1 }), F.area('text', 'Текст реклами', { req: true, rows: 5 }), F.money('sum', 'Вартість', { req: true, min: 1 }), F.bool('ok', 'Забороненої інформації немає (ст. 10.1 Закону про медіа)', { req: true, card: false })],
     validate: (f) => {
       must(f.till >= f.from, 'Кінець розміщення раніше за початок.');
       must(!/зброя|зброї|зброю|набої|набоїв|наркот|бронежилет|відмичк|тайзер|кайдан/i.test(f.text), 'У тексті є слова із забороненого переліку: зброя, набої, наркотики, бронежилети, спецзасоби (ст. 10.1 Закону про медіа). Перевірте текст.');
@@ -209,7 +209,7 @@ const MEDIA = [
   media({
     key: 't_news', title: 'Матеріал для оприлюднення', in: ['news', 'lead'], by: ANY, restricted: false, law: 'ст. 13 Закону про медіа: достовірність, презумпція невинуватості',
     heading: () => ['НОВИНА'],
-    fields: [F.text('title', 'Заголовок', { req: true, link: 'title' }), F.area('lead', 'Головне в одному реченні', { req: true, rows: 2, link: 'summary' }), F.area('text', 'Текст', { req: true, rows: 8 }), F.area('quote', 'Коментар або цитата', { rows: 2 }), F.text('source', 'Джерело', { req: true, hint: 'Конфіденційне джерело не називайте' }), F.bool('ok', 'Факти перевірено, вину до вироку не стверджуємо', { req: true })],
+    fields: [F.text('title', 'Заголовок', { req: true, link: 'title' }), F.area('lead', 'Головне в одному реченні', { req: true, rows: 2, link: 'summary' }), F.area('text', 'Текст', { req: true, rows: 8 }), F.area('quote', 'Коментар або цитата', { rows: 2 }), F.text('source', 'Джерело', { req: true, hint: 'Конфіденційне джерело не називайте' }), F.bool('ok', 'Факти перевірено, вину до вироку не стверджуємо', { req: true, card: false })],
     titleOf: (f) => f.title,
     body: (f, a) => [`**${f.lead}**`, ...paras(f.text), ...sec('Коментар', paras(f.quote)), kv('Джерело', f.source), kv('Автор', opened(a))],
   }),
@@ -293,7 +293,7 @@ const BLANK = make({
   law: 'ст. 5, 54 Закону про державні документи: бланк ваш, текст пишете самі', publicIf: (f) => f.kind === 'НАК',
   heading: (f) => [f.head1 || FREE[f.kind]?.[0] || 'СЛУЖБОВА ЗАПИСКА', f.head2],
   fields: [
-    F.sel('kind', 'Вид документа (індекс номера)', Object.entries(FREE).map(([k, [h]]) => [k, `${k} — ${h.toLowerCase()}`]), { req: true, allow: (eff, me) => freeOf(me) }), F.text('head1', 'Шапка: назва документа', { max: 80, hint: 'Порожньо — за видом' }), F.text('head2', 'Шапка: другий рядок', { max: 120 }), F.text('title', 'Назва', { req: true, hint: 'Так документ видно в журналі' }), kf({ card: true }),
+    F.sel('kind', 'Вид документа (індекс номера)', Object.entries(FREE).map(([k, [h]]) => [k, `${k} — ${h.toLowerCase()}`]), { req: true, allow: (eff, me) => freeOf(me) }), F.text('head1', 'Шапка: назва документа', { max: 80, hint: 'Порожньо — за видом', card: false }), F.text('head2', 'Шапка: другий рядок', { max: 120, card: false }), F.text('title', 'Назва', { req: true, hint: 'Так документ видно в журналі' }), kf({ card: true }),
     F.area('text', 'Текст документа', { req: true, rows: 16, hint: 'Кожен рядок — окремий абзац. «- » на початку — нумерований пункт, «# » — розділ, «| назва | значення» — рядок таблиці. Жирний — **так**.' }), proofs(),
   ],
   validate: (f, a) => must(freeOf(a.actor).includes(f.kind), `Документ з індексом ${f.kind} ваша посада не видає.`),

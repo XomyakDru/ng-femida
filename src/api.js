@@ -4,7 +4,7 @@ const path = require('path');
 const { Docs, GAP } = require('./engine/docs');
 const { BY_KEY } = require('./engine/doctypes');
 const { Court, KINDS, STATUS, FROM, PSTATUS, PTERM, parseIndictment } = require('./engine/court');
-const { POS, MINISTRIES, SIDES } = require('./engine/positions');
+const { POS, MINISTRIES, SIDES, FACTIONS } = require('./engine/positions');
 const { must, fail, clean, normPassport, PASSPORT_RE, now, when, day, scrub, LONG, uid } = require('./engine/util');
 const { CAST_MAX } = require('./engine/store');
 const { seal, unseal, isSealed, MIN: TRANSFER_MIN } = require('./engine/transfer');
@@ -21,12 +21,19 @@ const { createLibrary } = require('./library');
 const { sendProblem } = require('./problem');
 const { createRules } = require('./rules');
 const { Scheduler } = require('./scheduler');
+const { Mirror } = require('./mirror');
+const { channelsOf, channelOf } = require('./engine/channels');
+const { KINDS: FOLDERS, kindsOf } = require('./engine/folders');
+const { docCard, folderCard } = require('./engine/card');
+const { publicFields } = require('./engine/fields');
 const { discordClientId, libraryUrl } = require('../package.json');
 
 // Назви посад може змінити пакет правил, тож список складається щоразу
 const meta = () => ({
-  positions: Object.entries(POS).map(([k, p]) => ({ k, title: p.title })), ministries: Object.entries(MINISTRIES).map(([k, m]) => ({ k, nick: m.nick, name: m.name })),
-  sides: SIDES, kinds: KINDS, status: STATUS, from: FROM, pstatus: PSTATUS, pterm: PTERM,
+  positions: Object.entries(POS).map(([k, p]) => ({ k, title: p.title, ...(p.faction ? { faction: p.faction, kind: p.kind } : {}), ...(p.of ? { of: p.of } : {}) })), ministries: Object.entries(MINISTRIES).map(([k, m]) => ({ k, nick: m.nick, name: m.name })),
+  sides: SIDES, factions: Object.fromEntries(Object.entries(FACTIONS).map(([k, f]) => [k, { name: f.name, full: f.full, about: f.about, accent: f.accent }])),
+  folders: Object.fromEntries(Object.entries(FOLDERS).map(([k, x]) => [k, { many: x.many, one: x.one, add: x.add, what: x.what, stages: x.stages, end: x.end, make: x.make, fields: publicFields(x.fields) }])),
+  kinds: KINDS, status: STATUS, from: FROM, pstatus: PSTATUS, pterm: PTERM,
 });
 
 const passport = (raw) => {
@@ -95,13 +102,52 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
 
   const deliver = async ({ id, target, text, thread }) => {
     const url = targets.webhook(target);
-    const { author, avatar } = targets.get(target);
+    const t = targets.get(target);
+    const { author, avatar } = t;
+    // Канал підрозділу: картка документа, у форумі — в гілці своєї справи
+    if (t.channel) { await mirror.sendDoc(docs.get(id), t, clean(text, 2000)); return; }
     const d = printable(id);
     const pages = await png(d);
     await sender.send(url, { text: clean(text, 10000), thread: clean(thread, 100), name: author || d.signerName, avatar, files: pages.map((data, i) => ({ name: sheetName(d, i, pages.length), data })) });
     targets.mark(docs.get(id), target);
   };
   const scheduler = new Scheduler(store, { send: (job) => deliver({ ...job, id: job.doc }), notify, changed });
+  const mirror = new Mirror(store, { targets, docs, sender, sheets: png, notify, changed });
+
+  // ---------- канали й справи підрозділу ----------
+  const folderRow = (x) => ({ id: x.id, kind: x.kind, no: x.no, title: x.title, stage: x.stage, due: x.due, docs: x.docs.length, lead: x.f?.lead ?? '', article: x.f?.article ?? '', updatedAt: x.updatedAt ?? x.createdAt });
+  /** Канали підрозділу з лічильниками. Канал, у якому посада нічого не створює й нічого немає, не показується. */
+  const channelList = () => {
+    const { side } = settings();
+    const can = new Set(docs.catalogue().map((t) => t.key));
+    const by = new Map();
+    for (const d of sideRows('docs')) { const k = channelOf(d, store)?.key; if (k) { const c = by.get(k) ?? { n: 0, last: 0 }; by.set(k, { n: c.n + 1, last: Math.max(c.last, d.publishedAt) }); } }
+    const linked2 = targets.list().filter((t) => t.channel);
+    return channelsOf(side).map((c) => ({ ...c, write: c.types.filter((t) => can.has(t)), n: by.get(c.key)?.n ?? 0, last: by.get(c.key)?.last ?? 0, targets: linked2.filter((t) => t.channel === c.key).map((t) => t.id) }))
+      .filter((c) => c.write.length || c.n || c.targets.length || (c.folder && sideRows('folders').some((x) => x.kind === c.folder)));
+  };
+  /** Стан дублювання документа: куди пішов, що чекає, що не вдалося. */
+  const mailOf = (doc) => {
+    const rows = store.list('outbox').filter((r) => r.doc === doc.id);
+    const bad = rows.find((r) => r.state === 'failed');
+    const sent = (doc.sent ?? []).filter((x) => x.msg);
+    return { state: bad ? 'failed' : rows.length ? 'wait' : sent.length ? 'sent' : 'none', error: bad?.error ?? '', id: bad?.id ?? '', at: sent.at(-1)?.at ?? null, to: sent.map((x) => x.name) };
+  };
+  const message = (d) => {
+    const folder = (d.folder && store.get('folders', d.folder)) || null;
+    return { id: d.id, type: d.type, typeName: BY_KEY[d.type]?.title ?? '', signer: d.signerName, card: docCard(d, BY_KEY[d.type], { db: docs.lookup(), folder }), folder: folder ? { id: folder.id, no: folder.no, title: folder.title } : null, mail: mailOf(d) };
+  };
+  const folderView = (id) => {
+    const row = docs.folders.get(id);
+    const can = new Set(docs.catalogue().map((t) => t.key));
+    return {
+      ...folderRow(row), f: row.f, createdAt: row.createdAt, card: folderCard(row), log: row.log.filter((x) => !x.doc), own: row.side === settings().side,
+      messages: row.docs.map((x) => store.get('docs', x)).filter(Boolean).map(message), make: FOLDERS[row.kind].make.filter((t) => can.has(t)).map((t) => ({ key: t, title: BY_KEY[t].title })),
+      channel: channelsOf(row.side).find((c) => c.folder === row.kind)?.key ?? '', posted: Object.keys(row.sent ?? {}).length > 0,
+    };
+  };
+  /** Справу змінено: її картка в Discord оновлюється. */
+  const folderTouched = (row, fresh = false) => { mirror.folder(row, { fresh }); return { id: row.id }; };
 
   // ---------- бібліотека ----------
   const post = () => ({ side: settings().side, ...settings().profiles[settings().side] });
@@ -224,7 +270,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
         meta: meta(), rules: rules.info(), version: info.version, os: /^macos/i.test(info.os ?? '') ? 'macOS' : 'Windows', update: update(), ready: docs.ready(), dataDir: info.userData,
         settings: { ...s, exportDir: s.exportDir || defaultDir(), profiles: Object.fromEntries(Object.entries(s.profiles).map(([k, p]) => [k, profile(p)])) },
         catalogue: s.side ? docs.catalogue() : [], docs: s.side ? docs.list() : [], people: store.list('people'), cases: store.list('cases'), pcases: store.list('pcases'),
-        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
+        drafts: sideRows('drafts').sort((a, b) => b.updatedAt - a.updatedAt), targets: s.side ? targets.list() : [], jobs: scheduler.list(), discord: Boolean(discordClientId), library: library.on, signedIn: library.signedIn(), layouts: docs.templates(), numbering: docs.ready() ? docs.numbering() : [], channels: docs.ready() ? channelList() : [], folderKinds: kindsOf(s.side), folders: sideRows('folders').map(folderRow).sort((a, b) => b.updatedAt - a.updatedAt), mirror: s.side ? mirror.list(s.side) : [], numberingIssues: docs.ready() ? docs.numberingIssues() : [], today: docs.ready() ? docs.today() : [], stamps: store.list('stamps').map((x) => ({ id: x.id, name: x.name, image: store.image(x.asset) })),
       };
     },
 
@@ -315,14 +361,28 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     parseIndictment: ({ text }) => parseIndictment(clean(text, LONG)),
     removeRow({ list, id }) {
       must(['people', 'cases', 'pcases', 'stamps', 'drafts', 'targets'].includes(list), 'Невідомий список.');
-      if (list === 'targets') scheduler.forget('target', String(id));
+      if (list === 'targets') { scheduler.forget('target', String(id)); mirror.forget('target', String(id)); }
       store.remove(list, String(id));
       store.save();
     },
 
     // ---------- документи ----------
-    preview: (x) => docs.preview({ type: x.type, input: plain(x.input), options: plain(x.options) }),
-    sign: (x) => ({ id: docs.sign({ type: x.type, input: plain(x.input), options: plain(x.options), draftId: x.draftId, force: x.force === true }).id }),
+    /** aims — канали Discord, куди документ піде сам одразу після підписання; channel — канал підрозділу. */
+    preview(x) {
+      const options = plain(x.options);
+      const r = docs.preview({ type: x.type, input: plain(x.input), options });
+      const draft = { side: settings().side, type: String(x.type), folder: typeof options.folder === 'string' ? options.folder : '' };
+      return { ...r, channel: channelOf(draft, store)?.name ?? '', aims: mirror.aims(draft).map((t) => t.name) };
+    },
+    /** options.quiet — цей документ у підключені канали сам не йде. */
+    sign(x) {
+      const doc = docs.sign({ type: x.type, input: plain(x.input), options: plain(x.options), draftId: x.draftId, force: x.force === true });
+      if (plain(x.options).quiet === true) { doc.quiet = true; store.save(); }
+      const folder = doc.folder && store.get('folders', doc.folder);
+      mirror.doc(doc, { fresh: true });
+      if (folder) mirror.folder(folder);
+      return { id: doc.id, folder: folder ? folder.id : '', mirrored: doc.quiet ? 0 : mirror.aims(doc).length };
+    },
     saveDraft(x) {
       const type = docs.catalogue().find((t) => t.key === x?.type);
       must(type, 'Цей документ ваша посада не видає.');
@@ -332,17 +392,78 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
       store.save();
       return { id: d.id };
     },
-    view: ({ id }) => docs.view(id),
-    annul: ({ id, reason }) => ({ id: docs.annul(id, reason).id }),
-    removeDoc({ id }) { docs.remove(id); scheduler.forget('doc', id); },
-    saveLayout: ({ id, layout, stamps }) => docs.saveLayout(id, layout, stamps),
+    view({ id }) {
+      const d = docs.view(id);
+      const folder = (d.folder && store.get('folders', d.folder)) || null;
+      const channel = channelOf(d, store);
+      return { ...d, mail: mailOf(docs.get(id)), channel: channel ? { key: channel.key, name: channel.name, live: mirror.aims(docs.get(id)).length > 0 } : null, folder: folder ? { id: folder.id, no: folder.no, title: folder.title } : null };
+    },
+    annul({ id, reason }) {
+      const act = docs.annul(id, reason);
+      mirror.doc(docs.get(id));
+      mirror.doc(act, { fresh: true });
+      return { id: act.id };
+    },
+    /** everywhere — прибрати й повідомлення в каналах, куди документ пішов сам. */
+    removeDoc({ id, everywhere }) {
+      const sent = docs.get(id).sent ?? [];
+      const folder = store.list('folders').find((f) => f.docs.includes(id));
+      docs.remove(id);
+      scheduler.forget('doc', id);
+      mirror.forget('doc', id);
+      if (everywhere === true) mirror.erase(sent);
+      if (folder) mirror.folder(folder);
+    },
+    saveLayout({ id, layout, stamps }) { docs.saveLayout(id, layout, stamps); mirror.doc(docs.get(id)); },
     saveTemplate: ({ type, layout }) => docs.saveTemplate(type, layout),
-    renumber: ({ id, regNo, force }) => docs.renumber(id, regNo, force === true),
+    renumber({ id, regNo, force }) { docs.renumber(id, regNo, force === true); mirror.doc(docs.get(id)); },
     saveNumbering: ({ rows }) => docs.saveNumbering(rows),
     numberingIssues: () => docs.numberingIssues(),
     /** Пошук у журналі: id документів, у яких є текст q (вид type — за бажанням). */
     searchDocs: ({ q, type }) => docs.search(q, type),
     setDone: ({ id, done }) => docs.setDone(id, done),
+
+    // ---------- канали підрозділу ----------
+    /** Стрічка каналу: картки документів від нових до давніших. */
+    feed({ key, q = '', count = 30 }) {
+      const want = clean(q, 200).toLowerCase();
+      const all = sideRows('docs').filter((d) => channelOf(d, store)?.key === key && (!want || docs.haystack(d).includes(want))).sort((a, b) => b.publishedAt - a.publishedAt);
+      const n = Math.min(300, Math.max(1, Number(count) || 30));
+      const missing = targets.list().filter((t) => t.channel === key && t.auto && t.ready).map((t) => { const m = mirror.missing(t.id); return { target: t.id, n: m.docs.length + m.folders.length }; });
+      return { items: all.slice(0, n).map(message), total: all.length, missing };
+    },
+    /** Продублювати в підключений канал усе, чого там ще немає. */
+    mirrorFill: ({ target }) => ({ n: mirror.fill(target) }),
+    mirrorRetry: ({ id }) => mirror.retry(id),
+    mirrorDrop: ({ id }) => mirror.drop(id),
+    /** Один документ — у канали свого підрозділу (його не надіслали одразу або повідомлення видалили). */
+    mirrorDoc({ id }) {
+      const doc = docs.get(id);
+      delete doc.quiet;
+      must(mirror.aims(doc).length, 'Цей канал ще не підключено до Discord.');
+      mirror.doc(doc, { fresh: true });
+    },
+
+    // ---------- справи підрозділу ----------
+    folder: ({ id }) => folderView(String(id)),
+    saveFolder(x) {
+      const fresh = !x.id;
+      return folderTouched(docs.folders.save(plain(x)), fresh);
+    },
+    moveFolder({ id, stage }) {
+      docs.folders.setStage(String(id), stage);
+      return folderTouched(docs.folders.get(String(id)));
+    },
+    removeFolder: ({ id }) => { mirror.forget('folder', String(id)); docs.folders.remove(String(id)); },
+    /** Підписаний документ — у справу або (folder порожній) з неї. */
+    fileDoc({ id, folder }) {
+      const was = store.get('folders', docs.get(id).folder ?? '');
+      const doc = docs.folders.file(id, folder || null);
+      for (const row of [was, folder && store.get('folders', folder)].filter(Boolean)) mirror.folder(row);
+      mirror.doc(doc);
+    },
+    /** Дані справи для нового бланка. */
+    fromFolder({ type, folder }) { const row = docs.folders.get(String(folder)); must(row.side === settings().side && BY_KEY[type], 'Справу не знайдено.'); return docs.folders.prefill(BY_KEY[type], row); },
 
     // ---------- кадровий реєстр ----------
     registry() {
@@ -592,7 +713,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
         : await host.save('Резервна копія', path.join(await exportDir(), `Феміда NG — копія ${day}.json`), 'Копія «Феміди NG»', 'json');
       if (!file) return null;
       const hooks = (t) => (sealed && t.kind === 'webhook' && t.secret ? { hook: box.open(t.secret) || null } : {});
-      const data = { ...store.full(), library: '', rules: undefined, jobs: [], targets: store.list('targets').map((t) => ({ ...t, secret: null, ...hooks(t) })) };
+      const data = { ...store.full(), library: '', rules: undefined, jobs: [], outbox: [], targets: store.list('targets').map((t) => ({ ...t, secret: null, ...hooks(t) })) };
       await host.write(file, sealed ? await seal(data, password) : JSON.stringify(data));
       return { file, sealed };
     },
@@ -629,7 +750,7 @@ function createApi({ store, host, info, box, notify, changed, update = () => '',
     // error — та помилка, яку показало вікно, коли відкрилося (а не та, що сталася після): надсилається рівно показане, ще раз очищене
     reportProblem: ({ text, contact, error }) => sendProblem({ library, open: (url) => host.openUrl(url), info: { ...problemInfo(), error: scrubError(error) }, text, contact }),
   };
-  return { actions, scheduler, rules };
+  return { actions, scheduler, rules, mirror };
 }
 
 module.exports = { createApi };

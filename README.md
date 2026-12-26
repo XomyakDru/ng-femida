@@ -157,7 +157,7 @@ npm run smoke    # прохід застосунку як користувач (
 npm run dist     # зібрати установник у src-tauri/target/release/bundle/nsis/
 ```
 
-Кожну зміну в сховищі GitHub перевіряє: `npm test` і `npm run smoke` на Linux, а на Windows — збірка, `cargo clippy` і самоперевірка справжнім рушієм (`--selftest=<тека>`: бланк у PNG і PDF, картинка для Discord, буфер обміну, шифрування). Готовий установник перевірки лежить у Actions сім днів. Випуск — кнопка «Run workflow» (Actions → «Випуск», гілка `main`, версія з `package.json`) або мітка `vX.Y.Z`: GitHub збирає, підписує ключем із секрету `UPDATE_SIGNING_KEY` (minisign, `tauri signer generate`; відкритий ключ — у `src-tauri/tauri.conf.json` і `src/verify.js`) і публікує установник, `.sig`, `latest.json` і `latest.yml` (для версій 1.x). Що нового у версіях — у [CHANGELOG.md](CHANGELOG.md).
+Кожну зміну в сховищі GitHub перевіряє: `npm test` на Linux і Windows, `npm run smoke` на Linux, а на Windows і macOS — збірка, `cargo clippy` і самоперевірка справжнім рушієм (`--selftest=<тека>`: бланк у PNG і PDF, картинка для Discord, буфер обміну, шифрування). Готовий установник перевірки лежить у Actions сім днів. Випуск — кнопка «Run workflow» (Actions → «Випуск», гілка `main`, версія з `package.json`) або мітка `vX.Y.Z`: GitHub збирає, підписує ключем із секрету `UPDATE_SIGNING_KEY` (minisign, `tauri signer generate`; відкритий ключ — у `src-tauri/tauri.conf.json` і `src/verify.js`) і публікує установник, `.sig`, `latest.json` і `latest.yml` (для версій 1.x). Що нового у версіях — у [CHANGELOG.md](CHANGELOG.md).
 
 Сервер бібліотеки — у теці [server](server): Cloudflare Workers і D1. Секрети `ANTHROPIC_API_KEY`, `SESSION_KEY` та `OWNER_ID` задаються командою `wrangler secret put`.
 

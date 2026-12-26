@@ -35,7 +35,7 @@ const signed = (pack, privateKey) => {
 
 const PACK = {
   v: 1,
-  id: '2026-12-10',
+  id: '2099-12-10',
   notes: 'Перевірка',
   positions: {
     udo_head: { title: 'Начальник УДО', titleGen: 'Начальника УДО' },
@@ -54,7 +54,7 @@ test.afterEach(() => rules.reset());
 
 test('перевірка пакета: правильний, невідоме пропускається, помилка відкидає весь пакет', () => {
   const { pack, warnings } = rules.check({ ...PACK, future: 1, positions: { ...PACK.positions, nobody: { title: 'X' } }, types: { ...PACK.types, post_inspect: { fields: { kind: { options: ['a'] }, zzz: { label: 'x' } } } } });
-  assert.equal(pack.id, '2026-12-10');
+  assert.equal(pack.id, '2099-12-10');
   assert.deepEqual(pack.positions.udo_head, { title: 'Начальник УДО', gen: 'Начальника УДО' });
   assert.deepEqual(pack.types.doruch, { disabled: true });
   assert.equal(pack.types.post_inspect, undefined, 'від виду перевірки залежить код: список не змінюється');
@@ -190,9 +190,9 @@ test('застосунок: бере новіший підписаний пак�
   assert.equal(await r.check(), false, 'той самий пакет');
 
   // Чужий, змінений і старіший — не беруться
-  s.body = signed({ ...PACK, id: '2026-12-11', positions: { udo_head: { title: 'Чужий' } } }, keys().privateKey);
+  s.body = signed({ ...PACK, id: '2099-12-11', positions: { udo_head: { title: 'Чужий' } } }, keys().privateKey);
   assert.equal(await r.check(), false);
-  s.body = { ...signed({ ...PACK, id: '2026-12-11' }, privateKey), pack: JSON.stringify({ ...PACK, id: '2026-12-11', positions: { udo_head: { title: 'Чужий' } } }) };
+  s.body = { ...signed({ ...PACK, id: '2099-12-11' }, privateKey), pack: JSON.stringify({ ...PACK, id: '2099-12-11', positions: { udo_head: { title: 'Чужий' } } }) };
   assert.equal(await r.check(), false);
   s.body = signed({ ...PACK, id: '2026-12-01' }, privateKey);
   assert.equal(await r.check(), false);
@@ -215,9 +215,9 @@ test('застосунок: бере новіший підписаний пак�
   assert.equal(restarted.load().id, '');
   s.body = signed(PACK, privateKey);
   assert.equal(await r.check(), false);
-  s.body = signed({ ...PACK, id: '2026-12-10.2', positions: { udo_head: { title: 'Очільник УДО' } } }, privateKey);
+  s.body = signed({ ...PACK, id: '2099-12-10.2', positions: { udo_head: { title: 'Очільник УДО' } } }, privateKey);
   assert.equal(await r.check(), true);
-  assert.equal(r.info().id, '2026-12-10.2');
+  assert.equal(r.info().id, '2099-12-10.2');
   assert.equal(POS.udo_head.title, 'Очільник УДО');
 
   // Пакет у файлі даних переживає збереження й читання; сміття відкидається

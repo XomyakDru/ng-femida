@@ -1,6 +1,6 @@
 [package]
 name = "ng-femida"
-version = "2.2.0"
+version = "2.3.0"
 description = "Феміда NG"
 edition = "2021"
 rust-version = "1.85"
@@ -42,8 +42,8 @@ drag = "2"
 security-framework = "3"
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSDictionary", "NSError", "NSValue", "NSGeometry", "NSData", "NSString"] }
-objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSError", "NSValue", "NSGeometry", "NSData", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 
 [profile.release]

@@ -203,6 +203,24 @@ async function selftest(dir) {
     for (const [i, png] of pngs.entries()) await host.write(pathShim.join(dir, `sheet-${i + 1}.png`), Buffer.from(png, 'base64'));
     const [pdf] = await host.render('pdf', doc);
     await host.write(pathShim.join(dir, `sheet.pdf`), Buffer.from(pdf, 'base64'));
+    // Бланк фракції: емблема й печатка — маски SVG, їх кожен рушій малює по-своєму
+    mem.data.settings.side = 'npu_vkr';
+    Object.assign(mem.data.settings.profiles.npu_vkr, { name: 'Перевірка Збірки', passport: '1', position: 'npu_uhead' });
+    const at = Date.now();
+    const talk = { type: 'p_talk', input: { role: 'suspect', person: { name: 'Тест Тестовий', passport: '2' }, articles: 'ст. 1 КК', from: at - 6e5, till: at, place: 'Кімната допиту', rights: true, lawyer: 'no', rows: [{ q: 'Перевірка?', a: 'Так.' }], read: true } };
+    const fac = docs.preview(talk).doc;
+    const [first] = await host.render('png', fac);
+    await host.write(pathShim.join(dir, `faction-1.png`), Buffer.from(first, 'base64'));
+    const [facPdf] = await host.render('pdf', fac);
+    await host.write(pathShim.join(dir, `faction.pdf`), Buffer.from(facPdf, 'base64'));
+    // Картинка для Discord: картка поруч з аркушем; і кілька файлів одним Ctrl+V
+    const { docCard } = require('../engine/card');
+    const { BY_KEY } = require('../engine/doctypes');
+    const signed = docs.sign({ ...talk, options: {}, force: true });
+    const [post] = await host.render('png', { post: { card: docCard(signed, BY_KEY.p_talk, { db: docs.lookup() }), sheet: fac } });
+    await host.write(pathShim.join(dir, `post-1.png`), Buffer.from(post, 'base64'));
+    const copied = await host.clipFiles(['faction-1.png', 'post-1.png'].map((f) => pathShim.join(dir, f))).catch((e) => String(e));
+    await host.write(pathShim.join(dir, `clip.txt`), String(copied));
     const box = makeBox(await call('secrets'));
     if (box.open(box.lock('перевірка')) !== 'перевірка') throw new Error('шифрування');
     await host.write(pathShim.join(dir, `ok.txt`), `pages=${pngs.length}`);

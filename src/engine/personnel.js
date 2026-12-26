@@ -13,7 +13,8 @@ const GROUNDS = ['За власним бажанням', 'Накопичення
 const post = (v) => { const [position, ministry] = String(v ?? '').split(':'); return { position, ministry: ministry ?? null }; };
 const postName = (v) => { const p = post(v); return p.position ? posTitle(p.position, p) : GAP; };
 const postGen = (v) => { const p = post(v); return p.position ? posTitleGen(p.position, p) : GAP; };
-const POSTS = Object.keys(POS).flatMap((k) => (k === 'dep_min' ? Object.keys(MINISTRIES).map((m) => `${k}:${m}`) : [k]));
+// Лише посади ДВВ: в інших фракцій свої кадрові акти (faction-docs.js)
+const POSTS = Object.keys(POS).filter((k) => !POS[k].faction).flatMap((k) => (k === 'dep_min' ? Object.keys(MINISTRIES).map((m) => `${k}:${m}`) : [k]));
 const postOptions = (keys) => keys.map((v) => [v, postName(v)]);
 const isLawyer = (position) => POS[position]?.dept === 'ka' && position !== 'ka_head';
 
@@ -87,7 +88,7 @@ const names = (list) => {
   return n.length <= 2 ? n.join(' та ') : `${n[0]} та ще ${n.length - 1} ${many(n.length - 1)}`;
 };
 const roll = (list, line) => list.map((r, i) => `${i + 1}) ${line(r)}`).join('; ');
-const more = (fields, hint) => F.list('more', 'Ще люди в цьому ж документі', fields, { maxRows: GROUP_MAX, hint });
+const more = (fields, hint) => F.list('more', 'Ще люди в цьому ж документі', fields, { maxRows: GROUP_MAX, hint, card: 'Також' });
 const from = (right) => F.sel('from', 'Посада особи', postOptions(POSTS), { req: true, allow: allowed(right) });
 const kindOf = (o) => F.sel('kind', 'Вид стягнення', Object.entries(REPRIMANDS).map(([k, r]) => [k, r.name]), { req: true, ...o });
 

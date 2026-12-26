@@ -8,11 +8,12 @@ const { launch } = require('./harness');
 const { people, samples } = require('./samples');
 const { fakeCloud } = require('./fake-cloud');
 const { SIDES } = require('../src/engine/positions');
+const factions = require('./faction-samples');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'femida-smoke-'));
 const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const VERSION = '2.2.0';
+const VERSION = require('../package.json').version;
 const LIBRARY = new URL(require('../package.json').libraryUrl).host;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -23,7 +24,13 @@ const until = async (code, what, ms = 5000) => {
   for (let i = 0; i < ms / 50; i += 1) { if (await js(`return Boolean(${code})`)) return; await wait(50); }
   throw new Error(`Не дочекалися: ${what ?? code} [${await js("return document.querySelector('#toasts').textContent + ' / ' + (document.querySelector('.box')?.textContent ?? '')")}]`);
 };
-const click = async (sel) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`document.querySelector(${JSON.stringify(sel)}).click()`); };
+// Кнопки вікна мають бути на екрані: ту, що сховалася за край, людина не натисне
+const inView = (sel) => js(`const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth`);
+const click = async (sel) => {
+  await until(`document.querySelector(${JSON.stringify(sel)})`, sel);
+  if (/data-(ok|no)\b/.test(sel)) assert.ok(await inView(sel), `${sel}: кнопка за краєм вікна`);
+  await js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+};
 const fill = async (sel, value) => { await until(`document.querySelector(${JSON.stringify(sel)})`, sel); await js(`const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));`); };
 const call = async (name, arg) => { const r = await js(`return femida.call(${JSON.stringify(name)}, ${JSON.stringify(arg ?? {})})`); assert.ok(r.ok, `${name}: ${r.error}`); return r.value; };
 const shot = async (name) => { if (!shots) return; await wait(350); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
@@ -48,10 +55,12 @@ async function run() {
   h = await launch({ dir, version: VERSION });
   page = h.main;
   const { sys } = h;
-  await until("document.querySelector('.pickside')", 'вітання');
+  await until("document.querySelectorAll('.pickfac').length === 8", 'вітання');
   await shot('01-welcome');
 
-  // Перший запуск: прокурор
+  // Перший запуск: фракція, орган — прокурор
+  await click('[data-f=dvv]');
+  await until("document.querySelectorAll('.pickside').length === 5", 'органи ДВВ');
   await click('[data-s=ogp]');
   await fill('[name=name]', 'Юрій Макет');
   await fill('[name=passport]', '107');
@@ -159,6 +168,7 @@ async function run() {
 
   // Суд: другий профіль
   await click('[data-swap]');
+  await click('[data-f=dvv]');
   await click('[data-s=court]');
   await fill('[name=name]', 'Леся Тестова');
   await fill('[name=position]', 'judge_appeal');
@@ -380,7 +390,7 @@ async function run() {
   assert.match(await js("return document.querySelector('.box').textContent"), /рядок 4невідома подія «обід»/);
   await shot('36-staff-import');
   await click('.box [data-ok]');
-  await until("document.querySelector('[data-audit]').textContent.includes('Схоже на «Mimi Diamond/Anton»')", 'схожі імена в аудиті');
+  await until("document.querySelector('[data-audit]')?.textContent.includes('Схоже на «Mimi Diamond/Anton»')", 'схожі імена в аудиті');
   await shot('37-staff-audit');
 
   // Каталог: пошук виду документа й часті
@@ -532,16 +542,12 @@ async function run() {
   await js("await UI.go('publish')");
   await shot('13-publish-empty');
   const hook = (n) => `https://discord.com/api/webhooks/${String(n).repeat(19)}/${'a'.repeat(68)}`;
-  for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) {
-    await click('[data-new]');
-    if (name.includes('ДВВ')) await shot('13-target-own');
-    await fill('.box [name=kind]', 'webhook');
-    await fill('.box [name=name]', name);
-    await fill('.box [name=url]', url);
-    if (name.includes('ДВВ')) await shot('14-target');
-    await click('.box [data-ok]');
-    await until(`!document.querySelector('.box') && document.querySelector('.main').textContent.includes(${JSON.stringify(name)})`, name);
-  }
+  // Нових вебхуків застосунок не пропонує, а налаштовані в попередніх версіях працюють далі
+  await click('[data-new]');
+  assert.deepEqual(await js("return [...document.querySelectorAll('.box [name=kind] option')].map((o) => o.value)"), ['discord', 'forum']);
+  await shot('13-target-own');
+  await click('.box [data-no]');
+  for (const [name, url] of [['Сервер ДВВ · вироки', hook(1)], ['Сервер State · рішення', hook(2)]]) await call('saveTarget', { kind: 'webhook', name, url, text: '**{вид} № {номер}**\n{назва}', types: [], on: true });
   await call('saveTarget', { kind: 'forum', name: 'Форум NG · Судова влада', url: 'https://forum.ng-gta5.com/forums/412', text: '{текст}', types: [], on: true });
   await js("await UI.go('publish')");
   await shot('15-publish');
@@ -644,6 +650,7 @@ async function run() {
   await click('[data-back]');
   await until("document.body.dataset.side === 'court' && document.querySelector('.tile')", 'повернулися до суду');
   await click('[data-swap]');
+  await click('[data-f=dvv]');
   await click('[data-s=gov]');
   await fill('[name=name]', 'Ніна Бланк');
   await fill('[name=position]', 'dep_min');
@@ -673,6 +680,8 @@ async function run() {
     await shot(`31-create-${side}`);
   }
 
+  await factionPass(sys);
+
   // Кожен вид документа відкривається у формі без помилок
   const positions = [...new Set(samples.map((s) => s[0]))];
   for (const position of positions) {
@@ -685,8 +694,173 @@ async function run() {
       await until("document.querySelector('[data-desk] article.sheet')", `${position} ${t.key}`);
     }
   }
+  // …і кожен вид документа фракцій: у першому відділі, де він є в прикладах
+  for (const [side, position, type] of new Map(factions.samples.map((s) => [s[2], s])).values()) {
+    await call('saveProfile', { side, name: 'Тест Підписант', passport: '1', position });
+    await js('await UI.refresh()');
+    await js(`await UI.go('edit', { type: '${type}' })`);
+    await until("document.querySelector('[data-desk] article.sheet.fac')", `${side} ${type}`);
+  }
   assert.deepEqual(sys.problems, []);
   console.log('Прохід успішний');
+}
+
+/** Фракція: головна → НПУ → ВКР, справа з документами, канали, дубль у Discord через буфер обміну, дошка мишею, інший відділ. */
+async function factionPass(sys) {
+  const of = (type, side) => structuredClone(factions.samples.find((x) => x[2] === type && x[0] === side)[3]);
+  await click('[data-swap]');
+  await until("document.querySelectorAll('.mychip').length >= 3", 'мої відділи на головній');
+  await click('[data-f=npu]');
+  await until("document.querySelectorAll('.unit').length === 6 && document.body.dataset.fac === 'npu'", 'відділи НПУ');
+  await shot('40-units');
+  await click('[data-s=npu_vkr]');
+  await fill('[name=name]', 'Юрій Макет');
+  await fill('[name=passport]', '107');
+  await fill('[name=position]', 'npu_uhead');
+  assert.equal(await js("return document.querySelector('[name=position]').selectedOptions[0].textContent"), 'Начальник ВКР');
+  await click('.start .pri');
+  await until("document.querySelector('.hero') && document.querySelectorAll('[data-ch]').length === 11", 'відділ із каналами');
+  await shot('41-dept');
+
+  // Нова справа з форми, документ у ній: номер і людина підставляються, справа переходить далі
+  await click('[data-newfolder]');
+  await fill('.box [data-k=title] input', 'Угруповання «Північ»');
+  await fill('.box [data-k=person] [data-n]', 'Петро Умовний');
+  await fill('.box [data-k=person] [data-p]', '777');
+  await fill('.box [data-k=article] input', 'ст. 289 КК');
+  await click('.box [data-ok]');
+  await until("document.querySelector('.thread')", 'сторінка справи');
+  const [folder] = (await call('state')).folders;
+  assert.deepEqual([folder.no, folder.stage], ['КФ-ВКР-001', 'work']);
+  await js("const s = document.querySelector('select[data-more]'); s.value = 'p_motion'; s.dispatchEvent(new Event('change'));");
+  await until("document.querySelector('[data-case] select')", 'справа у формі');
+  assert.equal(await js(`return document.querySelector(${JSON.stringify(field('kf', 'input'))}).value`), 'КФ-ВКР-001');
+  await fill(field('facts', 'textarea'), 'Там зберігають викрадені авто.');
+  await fill(field('evidence', 'textarea'), 'Відео');
+  await fill(field('scope', 'textarea'), 'Огляд гаража');
+  await until("document.querySelector('.note.ok')", 'клопотання заповнено');
+  await shot('42-motion');
+  await click('[data-sign]');
+  await until("document.querySelector('.doc .top h2')?.textContent === 'СЛ-ВКР-001'", 'клопотання підписано');
+  await click('[data-folder]');
+  await until("document.querySelector('.stages .on')?.textContent === 'На погодженні'", 'етап справи');
+  await shot('43-folder');
+
+  // Посилання на канали: один список, вставлений у будь-яке поле, заповнює всі
+  const room = (n) => `https://discord.com/channels/${'7'.repeat(18)}/${String(n).repeat(18)}`;
+  await js("await UI.go('channel', { key: 'cases' })");
+  await click('.dbar.off [data-link]');
+  await until("document.querySelectorAll('.box [data-l]').length === 11", 'канали відділу');
+  await js(`const t = new DataTransfer(); t.setData('text', ${JSON.stringify(`Феміда NG · канали НПУ · ВКР\nкейс-файли-справ: ${room(1)}\n# догани — ${room(2)}\nчужий: ${room(3)}`)}); document.querySelector('.box [data-l=raports]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: t, bubbles: true, cancelable: true }));`);
+  assert.deepEqual(await js("return [...document.querySelectorAll('.box [data-l]')].filter((x) => x.value).map((x) => x.dataset.l)"), ['cases', 'penalties']);
+  await shot('43-links');
+  await click('.box [data-share]');
+  await until("document.querySelector('.box [data-said]').textContent.includes('Список скопійовано')", 'список для колег');
+  assert.equal(sys.clipboard.text, `Феміда NG · канали НПУ · ВКР\nкейс-файли-справ: ${room(1)}\nдогани: ${room(2)}`);
+  await click('.box [data-ok]');
+  await until("document.querySelector('.dbar.on') && document.querySelectorAll('.nav.ch u').length === 2", 'канали мають посилання');
+  // Документ, підписаний раніше: картинка в буфері обміну, канал відкрито в програмі Discord
+  sys.discord = true;
+  const size = () => { const b = sys.clipboard.png; return b && [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+  sys.clipboard = { text: '', png: null, files: [] };
+  await click('[data-next]');
+  await until("document.querySelector('#toasts').textContent.includes('Ctrl+V і Enter') && document.querySelector('.dbar')?.textContent.includes('Усе з цього каналу')", 'картинку скопійовано', 20000);
+  assert.deepEqual(size(), [2400, 1500]);
+  assert.match(sys.opened.at(-1), /^discord:\/\/-\/channels\/7{18}\/1{18}$/);
+  if (shots) fs.writeFileSync(path.join(shots, 'post-doc.png'), sys.clipboard.png);
+  // Картку перетягнуто мишею в іншу колонку: стан у застосунку й у першому повідомленні гілки
+  await wait(400);
+  await until(`document.querySelector('[data-drag="${folder.id}"]')`, 'картка справи на дошці');
+  const spot = (sel) => js(`const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + 24]`);
+  const [ax, ay] = await spot(`[data-drag="${folder.id}"]`);
+  const [bx, by] = await spot('.col[data-stage=court]');
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  await page.mouse.move((ax + bx) / 2, (ay + by) / 2, { steps: 4 });
+  // Колонка порожня: картку кидають посередині неї, а не на назву
+  await page.mouse.move(bx, by + 150, { steps: 4 });
+  await shot('44-board-drag');
+  await page.mouse.up();
+  await until(`document.querySelector('.col[data-stage=court] [data-drag="${folder.id}"]')`, 'справа в іншій колонці');
+  // Картка справи з власною гілкою; після зміни застосунок нагадує її оновити
+  await js(`await UI.go('folder', { id: ${JSON.stringify(folder.id)} })`);
+  await click('[data-title]');
+  await until("document.querySelector('#toasts').textContent.includes('Назву скопійовано')", 'назва гілки');
+  assert.equal(sys.clipboard.text, 'КФ-ВКР-001 · Угруповання «Північ»');
+  await fill('[data-thread-link]', room(4));
+  await until("document.querySelector('#toasts').textContent.includes('Гілку запам') && document.querySelector('[data-thread-link]') && !document.querySelector('[data-title]')", 'гілка справи');
+  await shot('44-case');
+  sys.clipboard = { text: '', png: null, files: [] };
+  await js("const t = document.querySelector('.thread'); t.style.maxHeight = '300px'; t.scrollTop = 0;");
+  await click('[data-folder-post] [data-image]');
+  await until("document.querySelector('.thread > .msg:first-child .mail.ok')", 'картку справи скопійовано', 20000);
+  assert.deepEqual(size(), [2400, 1500]);
+  assert.match(sys.opened.at(-1), /4{18}$/);
+  assert.equal(await js("return document.querySelector('.thread').scrollTop"), 0, 'стрічка справи лишається на місці');
+  if (shots) fs.writeFileSync(path.join(shots, 'post-case.png'), sys.clipboard.png);
+  await click('.stages [data-stage=done]');
+  await until("document.querySelector('.thread')?.textContent.includes('оновіть картку в Discord')", 'нагадування оновити картку');
+  await click('.stages [data-stage=court]');
+  await until("document.querySelector('.stages .on')?.textContent === 'У суді'", 'етап повернуто');
+
+  // Підписання: з позначкою картинка копіюється одразу й відкривається канал; без неї — лише документ. Вибір запам’ятовується
+  for (const copy of [true, false]) {
+    sys.clipboard = { text: '', png: null, files: [] };
+    await js(`UI.go('edit', ${JSON.stringify({ type: 'f_penalty', input: { ...of('f_penalty', 'npu_vkr'), at: '' } })})`);
+    await until("document.querySelector('.note.ok') && !document.querySelector('[data-post]').classList.contains('hidden')", 'догана заповнена, канал видно');
+    assert.equal(await js("return document.querySelector('[data-post] input').checked"), true, 'є посилання — позначено');
+    if (copy) await shot('45-post-line'); else await click('[data-post] input');
+    await click('[data-sign]');
+    await until(`document.querySelector('.doc .top h2')?.textContent === 'НАК-ВКР-00${copy ? 1 : 2}'`, 'догану підписано');
+    if (copy) { await until("document.querySelector('[data-a=unpost]')", 'картинку скопійовано після підписання', 20000); assert.deepEqual(size(), [2400, 1500]); assert.match(sys.opened.at(-1), /2{18}$/); await shot('45-signed'); }
+  }
+  await wait(300);
+  assert.equal(sys.clipboard.png, null, 'без позначки буфер не чіпається');
+  assert.equal((await call('state')).settings.post, false);
+  await click('[data-a=words]');
+  await until("document.querySelector('[data-a=unpost]')", 'повідомлення скопійовано');
+  assert.match(sys.clipboard.text, /^\*\*НАКАЗ про дисциплінарне стягнення № НАК-ВКР-002\*\*/);
+  await click('[data-a=unpost]');
+  await until("!document.querySelector('[data-a=unpost]')", 'позначку прибрано');
+  await js("await UI.go('channel', { key: 'penalties' })");
+  await until("document.querySelectorAll('.msg').length === 2 && document.querySelectorAll('.mail.ok').length === 1 && document.querySelector('.dbar b')?.textContent === '1'", 'стрічка доган');
+  await shot('46-feed');
+  await click('[data-all]');
+  await until("document.querySelectorAll('.mail.ok').length === 2", 'усі позначено');
+
+  // Кадри з документів відділу; вузьке вікно нічого не обрізає
+  await js("await UI.go('staff')");
+  await until("document.querySelector('[data-people] [data-key]')", 'кадри відділу');
+  await click('[data-people] [data-key]');
+  await until("document.querySelector('[data-act=f_lift]')", 'дії фракції з картки');
+  await shot('47-staff');
+  for (const w of [1080, 1440]) {
+    await page.setViewportSize({ width: w, height: 680 });
+    for (const [name, arg] of [['create', {}], ['channel', { key: 'cases' }], ['channel', { key: 'penalties' }], ['folder', { id: folder.id }]]) {
+      await js(`await UI.go(${JSON.stringify(name)}, ${JSON.stringify(arg)})`);
+      assert.ok(await js("const m = document.querySelector('.main'); return m.scrollWidth <= m.clientWidth + 1"), `${name} уміщується: ${w}`);
+      if (w === 1080) await shot(`48-narrow-${name}${arg.key ?? ''}`);
+    }
+    // Довгі форми гортаються всередині вікна, а «Створити» й «Скасувати» лишаються на видноті
+    for (const open of ["UI.folderModal('case')", "UI.links('orders')", 'UI.targetModal()', 'UI.personModal()']) {
+      await js(`void ${open};`);
+      await until("document.querySelector('.box [data-ok]')", open);
+      if (w === 1080 && open.includes('folder')) await shot('49-narrow-modal');
+      await click('.box [data-no]');
+      await until("!document.querySelector('.box')", `${open}: закрито`);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Інший відділ тієї ж фракції: ім’я вже відоме; перемикач у меню повертає назад
+  await click('[data-swap]');
+  await click('[data-f=npu]');
+  await click('[data-s=npu_vrpp]');
+  assert.equal(await js("return document.querySelector('[name=name]').value"), 'Юрій Макет');
+  await click('.start .pri');
+  await until("document.querySelector('.hero h1')?.textContent.includes('патрульної')", 'ВРПП');
+  await click('[data-hop=npu_vkr]');
+  await until("document.querySelector('.hero h1')?.textContent.includes('карного')", 'повернулися до ВКР');
 }
 
 run().then(() => 0, (e) => { console.error(e); if (h) console.error('Повідомлення консолі:', h.sys.problems); return 1; }).then(async (code) => {

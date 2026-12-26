@@ -3,11 +3,12 @@
 const crypto = require('crypto');
 const { TYPES, BY_KEY, GROUPS, courtName } = require('./doctypes');
 const { normalize, publicFields } = require('./fields');
-const { POS, MINISTRIES, SIDES, SIGNATURE_ORG, effective, posTitle } = require('./positions');
+const { POS, MINISTRIES, SIDES, FACTIONS, SIGNATURE_ORG, effective, posTitle } = require('./positions');
 const { UserError, now, must, clean, H, LONG } = require('./util');
 const { PHRASE } = require('./store');
 const rules = require('./rules');
 const { cleanLayout, templateOf } = require('./layout');
+const { Folders } = require('./folders');
 
 const GAP = '……';
 const GAP_ID = '__gap';
@@ -19,6 +20,10 @@ const SEALS = {
 const DEPT_SEALS = { court: 'СУД ПЕРШОЇ ІНСТАНЦІЇ', ogp: 'ГЕНЕРАЛЬНА ПРОКУРАТУРА', udo: 'УПРАВЛІННЯ ДЕРЖОХОРОНИ', ka: 'КОЛЕГІЯ АДВОКАТІВ' };
 const GAPS = 'У тексті лишилися пропуски «……». Впишіть замість них свої дані.';
 const TOP_PROS = ['gp', 'gp_dep'];
+// Керівництво підрозділу фракції бачить у каталозі спершу накази й кадрові акти, решта — свою роботу
+const LEAD_FIRST = ['f_orders', 'f_staff'];
+/** Фракція, крім ДВВ: у неї свій бланк, печатка й нумерація підрозділів. */
+const brandOf = (side) => (SIDES[side] && SIDES[side].faction !== 'dvv' ? SIDES[side].faction : null);
 
 const isPublic = (def, fields = {}) => !def.restricted || Boolean(def.publicIf?.(fields));
 const limit = (v, lo, hi, def) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
@@ -54,14 +59,14 @@ function noLinks(text) {
 class LawError extends UserError {}
 
 class Docs {
-  constructor(store, court) { this.store = store; this.court = court; this.hay = new WeakMap(); }
+  constructor(store, court) { this.store = store; this.court = court; this.folders = new Folders(store, this); this.hay = new WeakMap(); }
   get settings() { return this.store.data.settings; }
   get side() { return this.settings.side; }
 
   // ---------- хто підписує ----------
   me(side = this.side) {
     const p = this.settings.profiles[side];
-    return p ? { id: ME[side], ...p } : null;
+    return p ? { id: ME[side], ...p, side } : null;
   }
 
   ready() {
@@ -71,6 +76,7 @@ class Docs {
 
   /** Від імені якої посади підписується документ; null — видати не можна. Віцепрем’єр і заступник міністра діють і за керівника. */
   signerPos(def, me = this.me()) {
+    if (me && def.sides && !def.sides.includes(me.side)) return null;
     if (!me || typeof def.issuers === 'string' || def.issuers.includes(me.position)) return me?.position ?? null;
     if (me.position === 'dep_min' && def.deputies && !def.deputies.includes(me.ministry)) return null;
     const eff = effective(me);
@@ -80,20 +86,26 @@ class Docs {
   canIssue(def) { return !def.hidden && Boolean(this.signerPos(def)); }
 
   catalogue() {
-    const eff = effective(this.me());
-    const order = Object.keys(GROUPS);
-    // allow — які значення доступні посаді
-    const tune = (f) => {
+    const me = this.me();
+    const eff = effective(me);
+    const order = [...(SIDES[this.side].lead ? LEAD_FIRST : []), ...Object.keys(GROUPS)];
+    const law = rules.current()?.types ?? {};
+    // allow — які значення доступні посаді; suggest і value фракцій залежать від підрозділу
+    const tune = (raw) => {
+      const f = { ...raw, ...(typeof raw.suggest === 'function' ? { suggest: raw.suggest(me) } : {}), ...(typeof raw.value === 'function' ? { value: raw.value(me) } : {}) };
       if (f.type === 'list') return { ...f, fields: f.fields.map(tune) };
       if (!f.allow) return f;
-      const ok = f.allow(eff);
+      const ok = f.allow(eff, me);
       const options = f.options.filter((o) => ok.includes(o.v));
       return { ...f, options, ...(f.type === 'sel' && (options.length === 1 || f.k === 'kind') ? { value: options[0]?.v } : {}) };
     };
     return TYPES.filter((t) => this.canIssue(t)).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).map((t) => ({
-      key: t.key, index: t.catIndex ?? this.label(t, {}), group: t.group, groupName: GROUPS[t.group], title: t.title, law: t.law, approval: this.needsApproval(t), fields: publicFields(t.fields.map(tune)),
+      key: t.key, index: t.catIndex ?? this.label(t, {}), group: t.group, groupName: GROUPS[t.group], title: t.title, law: law[t.key]?.law ? t.law : t.lawOf?.(me) ?? t.law, approval: this.needsApproval(t), fields: publicFields(t.fields.map(tune)),
     }));
   }
+
+  /** Опис виду підписаного документа, навіть якщо ваша посада його вже не видає. */
+  typeOf(doc) { return BY_KEY[doc.type]; }
 
   def(type) {
     const def = Object.hasOwn(BY_KEY, type) ? BY_KEY[type] : null;
@@ -105,6 +117,8 @@ class Docs {
 
   // ---------- бланк ----------
   organ(position, type) {
+    const brand = brandOf(this.side);
+    if (brand) return FACTIONS[brand].organ;
     if (type === 'pkm' || type === 'law') return 'КАБІНЕТ МІНІСТРІВ ШТАТУ NG';
     if (position === 'pm' || position === 'vpm') return "АПАРАТ ПРЕМ'ЄР-МІНІСТРА ШТАТУ NG";
     if (position === 'kau') return 'АПАРАТ УРЯДУ ШТАТУ NG';
@@ -116,6 +130,8 @@ class Docs {
 
   seal(position, type) {
     const { dept } = POS[position];
+    const brand = brandOf(this.side);
+    if (brand) return { top: FACTIONS[brand].seal, bottom: 'ШТАТУ NG', ink: FACTIONS[brand].ink, mark: brand };
     return { top: type === 'pkm' ? 'КАБІНЕТ МІНІСТРІВ' : SEALS[position] ?? DEPT_SEALS[dept] ?? 'АПАРАТ УРЯДУ', bottom: 'ШТАТУ NG', ink: dept === 'ogp' ? '#1f2328' : '#1c3a5e' };
   }
 
@@ -145,8 +161,12 @@ class Docs {
   helpers(def, sp = null) {
     const me = this.me();
     const db = this.lookup();
+    const signerPos = sp ?? this.signerPos(def) ?? me.position;
+    const side = SIDES[this.side];
     return {
-      app: { court: this.court }, db, def, actor: me, eff: effective(me), signerPos: sp ?? this.signerPos(def) ?? me.position, signerName: me.name, signerTitle: posTitle(me.position, me),
+      app: { court: this.court }, db, def, actor: me, eff: effective(me), signerPos, signerName: me.name, signerTitle: posTitle(me.position, me),
+      // Для документів фракцій: підрозділ, орган і вид посади (faction-base.js)
+      side, fac: FACTIONS[side?.faction], kind: POS[signerPos]?.kind,
       p: (id) => { const x = db.get('people', id); must(x, 'Особу не знайдено в довіднику.'); return x; },
       has: (keys) => keys.includes(me.position),
       optLabel: (k, v) => def.fields.find((f) => f.k === k)?.options?.find((o) => o.v === v)?.l ?? v,
@@ -162,9 +182,17 @@ class Docs {
       body: def.body(fields, a).filter((x) => x !== null && x !== undefined).map(text).filter((x) => x.trim() !== ''),
       heading: def.heading(fields, a).filter(Boolean),
       organ: this.organ(a.signerPos, def.key), seal: this.seal(a.signerPos, def.key), formal: this.formal(def.indexOf?.(fields, a) ?? def.index, a.signerPos),
-      classification: isPublic(def, fields) ? 'ОФІЦІЙНИЙ' : 'ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ',
-      signerName: a.signerName, signerTitle: a.signerTitle, signerPos: a.signerPos,
+      classification: isPublic(def, fields) ? 'ОФІЦІЙНИЙ' : def.cls ?? 'ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ',
+      signerName: a.signerName, signerTitle: a.signerTitle, signerPos: a.signerPos, ...this.brand(def),
     };
+  }
+
+  /** Що додає до бланка фракція: кольори й емблема, рядок підрозділу, місто, вигляд картки. */
+  brand(def) {
+    const brand = brandOf(this.side);
+    if (!brand) return {};
+    const side = SIDES[this.side];
+    return { brand, unit: side.lead ? '' : side.full, city: FACTIONS[brand].city, ...(def.look ? { look: def.look } : {}) };
   }
 
   // Ручна правка готового тексту: абзаци розділені порожнім рядком
@@ -183,7 +211,11 @@ class Docs {
 
   counterKey(label) { return `${this.side}:${label}`; }
   // Вигляд номера: що перед лічильником, що після і скільки в ньому цифр
-  rule(label) { return this.store.data.numbering[this.counterKey(label)] ?? (label === 'ЗАКОН' ? { pre: '', post: '', width: 1 } : { pre: `${label}-`, post: '', width: 3 }); }
+  rule(label) {
+    // Підрозділ фракції — у номері: «КФ-ВКР-001». Керівництво та ДВВ — «НАК-001»
+    const mark = SIDES[this.side]?.mark;
+    return this.store.data.numbering[this.counterKey(label)] ?? (label === 'ЗАКОН' ? { pre: '', post: '', width: 1 } : { pre: `${label}-${mark ? `${mark}-` : ''}`, post: '', width: 3 });
+  }
   nextCount(label) { return String((this.store.data.counters[this.counterKey(label)] ?? 0) + 1).padStart(this.rule(label).width, '0'); }
   nextNo(label) { const r = this.rule(label); return `${r.pre}${this.nextCount(label)}${r.post}`; }
   /** Лічильник із номера або null, якщо номер іншого вигляду. */
@@ -256,7 +288,9 @@ class Docs {
     const out = [];
     for (const [label, all] of series) {
       const nums = all.sort((a, b) => a - b);
-      const have = [...new Set(nums)];
+      // Номер, який уже тримає справа без свого кейс-файлу, — не пропуск
+      const held = this.folders.list().filter((x) => x.no && this.folders.label(x) === label).map((x) => this.countOf(label, x.no)).filter((n) => n !== null && n > nums[0] && n < nums.at(-1));
+      const have = [...new Set([...nums, ...held])].sort((a, b) => a - b);
       const dups = [...new Set(nums.filter((n, i) => n === nums[i - 1]))];
       // Пропуски — між найменшим і найбільшим номером: свій початок нумерації пропуском не є
       const holes = have.slice(1).map((n, i) => [have[i] + 1, n - 1]).filter(([a, b]) => a <= b);
@@ -287,6 +321,7 @@ class Docs {
     const key = label && this.counterKey(label);
     const n = label && this.countOf(label, no);
     if (n && n > (this.store.data.counters[key] ?? 0)) this.store.data.counters[key] = n;
+    this.folders.renumbered(doc, old);
     const act = doc.annul && this.store.get('docs', doc.annul.docId);
     if (act) {
       const swap = (s) => String(s).split(`документ ${old} `).join(`документ ${no} `);
@@ -312,7 +347,7 @@ class Docs {
       throw e;
     }
     if (this.needsApproval(def) && !clean(options.approver, 80)) return 'Обвинувальний акт затверджує Генеральний прокурор або заступник (ст. 7.1 ЗП) — вкажіть, хто затвердив.';
-    const no = cleanNo(options.regNo) || this.nextNo(this.label(def, fields));
+    const no = cleanNo(options.regNo) || this.folders.mainNo(def, options.folder) || this.nextNo(this.label(def, fields));
     return this.taken(no) ? `Номер ${no} у журналі вже є.` : null;
   }
 
@@ -337,7 +372,7 @@ class Docs {
     const auto = this.build(def, fields);
     const law = missing ? null : this.lawIssue(def, fields, options) ?? this.gaps(this.override(auto, options.override));
     if (missing) auto.body = auto.body.map((x) => x.replace(/\b(undefined|null)\b/g, GAP));
-    const nextNo = this.nextNo(this.label(def, fields));
+    const nextNo = this.folders.mainNo(def, options.folder) ?? this.nextNo(this.label(def, fields));
     return {
       missing, law, nextNo, label: def.indexOf?.(fields, this.helpers(def)) ?? def.index,
       auto: { title: auto.title, head1: auto.heading[0] ?? '', head2: auto.heading[1] ?? '', signerTitle: auto.signerTitle, body: auto.body.join('\n\n') },
@@ -418,6 +453,7 @@ class Docs {
     const approver = this.needsApproval(def) ? clean(options.approver, 80) : '';
     if (approver) doc.approval = { approverName: approver };
     this.court.onSigned(def, doc, this.me(), options);
+    if (brandOf(this.side)) this.folders.onSigned(def, doc, options.folder);
     if (draftId) this.store.remove('drafts', draftId);
     this.store.save();
     return doc;
@@ -426,15 +462,18 @@ class Docs {
   publish(def, fields, built, options = {}) {
     const me = this.me();
     const t = now();
+    // Кейс-файл має номер своєї справи, рахунок від цього не зсувається
+    const own = cleanNo(options.regNo) ? null : this.folders.mainNo(def, options.folder);
     const doc = this.store.insert('docs', {
-      side: this.side, type: def.key, group: def.groupOf?.(fields) ?? def.group, regNo: this.takeNo(this.label(def, fields), options.regNo), ...built,
+      side: this.side, type: def.key, group: def.groupOf?.(fields) ?? def.group, regNo: own ?? this.takeNo(this.label(def, fields), options.regNo), ...built,
       // Хто був «я» в момент підписання: після зміни персонажа кадри показують саме його
       signerId: me.id, meAs: { name: me.name, passport: me.passport ?? '' }, label: this.label(def, fields), status: 'published', publishedAt: t, public: isPublic(def, fields), fields, manual: options.override?.on === true,
       // Підпис, печатка й штампи — такі, якими вони були в момент підписання
       signature: me.signature, sealAsset: this.sealId(options), stampRows: this.stampRows(options), layout: cleanLayout(options.layout, noLinks), phrase: this.settings.phrase,
     });
     if (this.settings.verify) doc.verify = this.code(doc.id);
-    if (def.tracker) doc.due = t + def.tracker(fields);
+    const term = def.tracker?.(fields);
+    if (term) doc.due = t + term;
     return doc;
   }
 
@@ -486,6 +525,7 @@ class Docs {
 
   // Указ скасовують указом, решту — актом свого органу
   annulAct(doc, position = this.me().position) {
+    if (brandOf(this.side)) return ['chief', 'deputy'].includes(POS[position]?.kind) ? 'НАК' : 'СЛ';
     return { ogp: 'ПОСТ', court: 'СУД' }[this.side] ?? (doc?.label === 'УКЗ' ? 'УКЗ' : ['pm', 'vpm', 'kau', 'ka_head'].includes(position) ? 'РОЗ' : 'НАК');
   }
 
@@ -514,9 +554,9 @@ class Docs {
     const doc = this.get(id);
     const label = doc.side === this.side ? doc.label : null;
     const n = label && this.countOf(label, doc.regNo);
-    // Видалено останній номер — він знову вільний
-    if (n && this.store.data.counters[this.counterKey(label)] === n) this.store.data.counters[this.counterKey(label)] = n - 1;
-    for (const c of [...this.store.list('cases'), ...this.store.list('pcases')]) c.docs = (c.docs ?? []).filter((x) => x !== id);
+    // Видалено останній номер — він знову вільний, якщо його не тримає справа
+    if (n && !this.folders.list().some((x) => x.no === doc.regNo) && this.store.data.counters[this.counterKey(label)] === n) this.store.data.counters[this.counterKey(label)] = n - 1;
+    for (const c of [...this.store.list('cases'), ...this.store.list('pcases'), ...this.store.list('folders')]) c.docs = (c.docs ?? []).filter((x) => x !== id);
     this.store.remove('docs', id);
     this.store.save();
   }
@@ -532,10 +572,10 @@ class Docs {
     const t = now();
     const docs = this.store.list('docs').filter((d) => d.side === this.side && d.due && !d.done && d.status === 'published' && d.due - t <= within)
       .map((d) => ({ kind: 'doc', id: d.id, no: d.regNo, title: d.title || BY_KEY[d.type]?.title || '', what: 'строк виконання', at: d.due, late: d.due < t }));
-    return [...docs, ...this.court.deadlines(this.side, within)].sort((a, b) => a.at - b.at);
+    return [...docs, ...this.court.deadlines(this.side, within), ...this.folders.deadlines(this.side, within)].sort((a, b) => a.at - b.at);
   }
 
   setDone(id, done) { this.get(id).done = Boolean(done); this.store.save(); }
 }
 
-module.exports = { Docs, LawError, ME, GAP, noLinks };
+module.exports = { Docs, LawError, ME, GAP, noLinks, brandOf };

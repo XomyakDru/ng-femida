@@ -1,9 +1,12 @@
 // Куди публікувати: вебхуки Discord (надсилає застосунок) і сторінки, які людина відкриває у своєму акаунті.
 const { must, clean, now } = require('./util');
+const { channelsOf } = require('./channels');
 
 const KINDS = ['webhook', 'discord', 'forum'];
 const WEBHOOK = /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,22})\/([\w-]{20,120})(?:\?thread_id=(\d{15,22}))?$/;
 const CHANNEL = /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/channels\/(\d{15,22})\/(\d{15,22})(?:\/\d{15,22})?\/?$/;
+const isChannel = (url) => CHANNEL.test(String(url ?? '').trim());
+const LINK = 'Потрібне посилання на канал Discord: правий клік на каналі або гілці → «Копіювати посилання».';
 const PAGE = /^https:\/\/[^\s/]+\.[^\s/]+(\/\S*)?$/;
 
 /** Адреса вебхука в одному вигляді або null. */
@@ -39,7 +42,7 @@ class Targets {
     const title = clean(name, 80);
     must(title, 'Впишіть назву — так ви впізнаєте це місце у списку.');
     const raw = clean(url, 500);
-    const row = { kind, name: title, url: '', text: clean(text, 4000), thread: clean(thread, 100), types: Array.isArray(types) ? types.map((x) => clean(x, 40)).filter(Boolean) : [], on: Boolean(on), secret: null, author: '', avatar: '' };
+    const row = { kind, name: title, url: '', text: clean(text, 4000), thread: clean(thread, 100), types: Array.isArray(types) ? types.map((x) => clean(x, 40)).filter(Boolean) : [], on: Boolean(on), secret: null, author: '', avatar: '', channel: '' };
     if (kind === 'webhook') {
       row.author = clean(author, 80);
       row.avatar = clean(avatar, 500);
@@ -52,7 +55,7 @@ class Targets {
         row.secret = this.box.lock(hook);
       }
     } else {
-      must(kind !== 'discord' || CHANNEL.test(raw), 'Потрібне посилання на канал Discord: правий клік на каналі → «Копіювати посилання».');
+      must(kind !== 'discord' || isChannel(raw), LINK);
       must(PAGE.test(raw), 'Потрібна адреса сторінки, що починається з https://');
       row.url = raw;
     }
@@ -68,6 +71,22 @@ class Targets {
     return url;
   }
 
+  // ---------- канали відділу ----------
+  /** Місце, куди веде канал відділу (channels.js): канал у Discord фракції, який людина й так відкриває. */
+  linkOf(side, channel) { return this.store.list('targets').find((t) => t.side === side && t.channel === channel && t.kind === 'discord') ?? null; }
+  /** links: { ключ каналу: посилання або '' }. Прав на сервері не треба: це лише адреса, за якою відкривається канал. */
+  saveLinks(links) {
+    const { side } = this.store.data.settings;
+    const list = channelsOf(side).filter((c) => typeof links?.[c.key] === 'string').map((c) => [c, links[c.key].trim()]);
+    for (const [c, url] of list) must(!url || isChannel(url), `# ${c.name}: ${LINK[0].toLowerCase()}${LINK.slice(1)}`);
+    for (const [c, url] of list) {
+      const old = this.linkOf(side, c.key);
+      if (!url) { if (old) this.store.remove('targets', old.id); } else if (old) old.url = url;
+      else this.store.insert('targets', { side, kind: 'discord', name: `# ${c.name}`, url, text: '', thread: '', types: [], on: false, secret: null, author: '', avatar: '', channel: c.key });
+    }
+    this.store.save();
+  }
+
   /** Позначка в документі: де й коли опубліковано. */
   mark(doc, id) {
     doc.sent = [...(doc.sent ?? []).filter((x) => x.target !== id), { target: id, name: this.get(id).name, at: now() }];
@@ -75,4 +94,4 @@ class Targets {
   }
 }
 
-module.exports = { Targets, webhookUrl, discordApp };
+module.exports = { Targets, webhookUrl, discordApp, isChannel, LINK };

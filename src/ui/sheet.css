@@ -1,6 +1,7 @@
-/* Сторінка для PNG і PDF: самі аркуші, без тіні й проміжків */
+/* Сторінка для PNG і PDF: самі аркуші, без тіні й проміжків. wide — картинка для Discord (post.js) */
 @page { size: 794px 1123px; margin: 0; }
 html, body { margin: 0; background: #fff; width: 794px; overflow: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+html.wide, html.wide body { width: 1200px; }
 .pages { gap: 0; }
 .sheet { box-shadow: none; width: 794px; max-width: none; }
 @media print {

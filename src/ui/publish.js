@@ -1,8 +1,8 @@
-/* Публікація: місця (вебхуки Discord, канали, форум) і вікно надсилання документа */
+/* Публікація: місця (канали Discord, форум, підключені раніше вебхуки) і вікно надсилання документа */
 (() => {
   const { esc, $, $$ } = UI;
   const KIND = {
-    discord: { name: 'Discord: з мого акаунта', hint: 'Прав на сервері не треба, досить могти писати в каналі. Застосунок відкриває канал і копіює аркуші, а ви натискаєте Ctrl+V та Enter. Повідомлення — від вас', url: 'Посилання на канал', place: 'https://discord.com/channels/…', help: 'У Discord: правий клік на каналі → «Копіювати посилання».', text: '**{вид} № {номер}**\n{назва}' },
+    discord: { name: 'Discord: з мого акаунта', hint: 'Прав на сервері не треба, досить могти писати в каналі. Застосунок відкриває канал і копіює аркуші, а ви вставляєте їх і натискаєте Enter. Повідомлення — від вас', url: 'Посилання на канал', place: 'https://discord.com/channels/…', help: 'У Discord: правий клік на каналі → «Копіювати посилання».', text: '**{вид} № {номер}**\n{назва}' },
     webhook: { name: 'Discord: автоматично', hint: 'Документи йдуть у канал самі, одразу або в призначений час. Адресу каналу один раз дає керівник сервера, а вам прав не треба', url: 'Адреса вебхука', place: 'https://discord.com/api/webhooks/…', help: 'Попросіть її в керівника сервера: налаштування каналу → Інтеграції → Вебхуки → Новий вебхук → Копіювати URL. Нікому її не показуйте: хто має адресу, той може писати в канал.', text: '**{вид} № {номер}**\n{назва}' },
     forum: { name: 'Форум або сайт NG', hint: 'Відкриє сторінку у вашому браузері, де ви вже ввійшли', url: 'Адреса теми або розділу', place: 'https://forum.ng-gta5.com/…', help: 'Відкрийте потрібну тему у браузері й скопіюйте адресу.', text: '{текст}' },
   };
@@ -19,7 +19,11 @@
     missed: () => '<span class="chip warn">пропущено</span>', failed: () => '<span class="chip bad">не надіслано</span>',
   };
   const EDIT = '<button type="button" class="btn sm ghost" data-edit>Змінити</button>';
+  // Канали свого відділу — окремо (UI.links, кнопка «У Discord»), тут — решта місць
+  const places = () => UI.state.targets.filter((t) => !t.channel);
   const fits = (t, type) => !t.types.length || t.types.includes(type);
+  // Нових вебхуків застосунок не пропонує: їх мало хто дає. Уже налаштовані працюють далі
+  const kinds = (t) => Object.entries(KIND).filter(([k]) => k !== 'webhook' || t?.kind === 'webhook');
 
   // ───────── місце публікації ─────────
   UI.targetModal = async (t = null) => {
@@ -29,7 +33,7 @@
     let attempt = 0;
     return UI.modal({
       title: t ? 'Місце публікації' : 'Нове місце публікації', wide: true,
-      html: `<label class="f"><span class="l">Куди</span><select name="kind">${UI.opts(Object.entries(KIND).map(([k, x]) => [k, x.name]), kind)}</select><span class="h" data-hint></span></label>
+      html: `<label class="f"><span class="l">Куди</span><select name="kind">${UI.opts(kinds(t).map(([k, x]) => [k, x.name]), kind)}</select><span class="h" data-hint></span></label>
         <label class="f"><span class="l">Назва <span class="req">*</span></span><input name="name" maxlength="80" placeholder="Напр.: ДВВ, канал «постанови»" value="${esc(t?.name)}"></label>
         <label class="f"><span class="l"><span data-url></span> <span class="req" data-must>*</span></span><input name="url" maxlength="500" autocomplete="off" list="dl-forum" value="${esc(t?.url)}"><datalist id="dl-forum"></datalist><span class="h" data-help></span></label>
         <div class="f" data-hook${UI.state.discord ? '' : ' hidden'}><div class="row"><button type="button" class="btn sm" data-login>${UI.icon('send')}${t?.ready && t.kind === 'webhook' ? 'Обрати інший канал' : 'Увійти через Discord'}</button><span class="small" data-who>${t?.ready && t.kind === 'webhook' ? 'Канал підключено.' : ''}</span></div><span class="h">Якщо ви керуєте сервером, адреса не потрібна: увійдіть і оберіть канал. Пароль застосунок не бачить. Потрібне право «Керувати сервером».</span></div>
@@ -84,16 +88,18 @@
   };
 
   UI.pages.publish = (root) => {
-    const { targets, jobs, settings } = UI.state;
+    const { jobs, settings, channels } = UI.state;
+    const targets = places();
+    const linked = channels.filter((c) => c.link).length;
     const again = async () => { await UI.refresh(); UI.redraw(); };
-    root.innerHTML = `<div class="head"><div class="grow"><h1>Публікація</h1><p>Куди надсилати готові документи: канали Discord на різних серверах, форум і сайт NG.</p></div><button class="btn pri" data-new>${UI.icon('plus')}Додати місце</button></div>
+    root.innerHTML = `<div class="head"><div class="grow"><h1>Публікація</h1><p>Куди надсилати готові документи: канали Discord на різних серверах, форум і сайт NG.</p></div>${channels.length ? `<button class="btn" data-links>${UI.icon('link')}Канали відділу${linked ? `: ${linked} з ${channels.length}` : ''}</button>` : ''}<button class="btn pri" data-new>${UI.icon('plus')}Додати місце</button></div>
       ${targets.length ? `<div class="list">${targets.map((t) => `<div class="entry"><span class="t"><b>${esc(t.name)}</b><small>${esc(KIND[t.kind].name)}${t.types.length ? ` · видів документів: ${t.types.length}` : ''}</small></span>${t.ready ? '' : '<span class="chip warn">впишіть адресу</span>'}
         ${t.kind === 'webhook' ? `<button class="btn sm ghost" data-check="${esc(t.id)}">Перевірити</button>` : `<button class="btn sm ghost" data-open="${esc(t.id)}">Відкрити</button>`}<button class="btn sm" data-edit="${esc(t.id)}">Змінити</button><button class="btn sm ghost" data-drop="${esc(t.id)}" title="Видалити" aria-label="Видалити">${UI.icon('bin')}</button></div>`).join('')}</div>`
-    : `<div class="two">${Object.values(KIND).map((x) => `<section class="card"><h2>${esc(x.name)}</h2><p>${esc(x.hint)}.</p></section>`).join('')}</div>`}
+    : `<div class="two">${kinds().map(([, x]) => `<section class="card"><h2>${esc(x.name)}</h2><p>${esc(x.hint)}.</p></section>`).join('')}</div>`}
       ${jobs.length ? `<div class="group"><h2>Заплановано</h2></div><div class="list">${jobs.map((j) => `<div class="entry" data-job="${esc(j.id)}"><span class="no">${esc(j.regNo)}</span><span class="t"><b>${esc(j.target)}</b><small>${esc(Paper.dt(j.at))}${j.error ? ` · ${esc(j.error)}` : ''}</small></span>${STATE[j.state](j)}
         <button class="btn sm" data-now>${j.auto ? 'Надіслати зараз' : 'Відкрити документ'}</button><button class="btn sm ghost" data-move>Змінити час</button><button class="btn sm ghost" data-rm title="Прибрати" aria-label="Прибрати">${UI.icon('bin')}</button></div>`).join('')}</div>
         <label class="check" style="margin-top:12px"><input type="checkbox" data-auto${settings.autostart ? ' checked' : ''}><span>Запускати застосунок разом із ${UI.state.os ?? 'Windows'}, поки є заплановане</span></label>` : ''}
-      <p class="small muted" style="margin-top:18px">Паролів застосунок не питає і не зберігає. Доступ до каналів зашифровано ключем вашого облікового запису ${UI.state.os ?? 'Windows'}. У звичайну копію він не потрапляє, у файл переносу — лише під вашим паролем.</p>`;
+      <p class="small muted" style="margin-top:18px">Паролів застосунок не питає і не зберігає${targets.some((t) => t.kind === 'webhook') ? `. Доступ до каналів, які документи отримують самі, зашифровано ключем вашого облікового запису ${UI.state.os ?? 'Windows'}. У звичайну копію він не потрапляє, у файл переносу — лише під вашим паролем.` : ': повідомлення надсилаєте ви, зі свого Discord і свого браузера.'}</p>`;
     for (const box of $$('[data-job]', root)) {
       const j = jobs.find((x) => x.id === box.dataset.job);
       const run = (name, arg) => async () => { if ((await UI.call(name, { id: j.id, ...arg })) !== undefined) await again(); };
@@ -107,6 +113,8 @@
     const auto = $('[data-auto]', root);
     if (auto) auto.onchange = () => UI.call('saveAutostart', { on: auto.checked });
     $('[data-new]', root).onclick = async () => { if (await UI.targetModal()) again(); };
+    const links = $('[data-links]', root);
+    if (links) links.onclick = async () => { if (await UI.links()) again(); };
     for (const b of $$('[data-edit]', root)) b.onclick = async () => { if (await UI.targetModal(targets.find((t) => t.id === b.dataset.edit))) again(); };
     for (const b of $$('[data-open]', root)) b.onclick = () => UI.call('openTarget', { target: b.dataset.open });
     for (const b of $$('[data-check]', root)) b.onclick = () => UI.busy(b, async () => { const r = await UI.call('checkTarget', { target: b.dataset.check }); if (r) UI.toast('Працює: канал приймає документи.'); });
@@ -119,9 +127,9 @@
   // ───────── публікація документа ─────────
   /** Вікно публікації. count — скільки аркушів у документі, keep — уписане у вікні до зміни місць. */
   UI.publish = async (d, count, keep = { at: '', rows: new Map(), sent: (d.sent ?? []).map((x) => [x.target, x.at]) }) => {
-    const targets = UI.state.targets.filter((t) => fits(t, d.type));
+    const targets = places().filter((t) => fits(t, d.type));
     if (!targets.length) {
-      if (await UI.confirm('Ще немає куди публікувати', UI.state.targets.length ? 'Для цього виду документа не позначено жодного місця.' : 'Додайте канал Discord або тему на форумі NG — один раз, далі вона буде у списку.', 'До місць публікації')) UI.go('publish');
+      if (await UI.confirm('Ще немає куди публікувати', places().length ? 'Для цього виду документа не позначено жодного місця.' : 'Додайте канал Discord або тему на форумі NG — один раз, далі вона буде у списку.', 'До місць публікації')) UI.go('publish');
       return;
     }
     const sent = new Map(keep.sent);
@@ -142,7 +150,7 @@
       html: `${d.public === false ? '<p class="note warn" style="margin-bottom:12px">Документ для службового користування: перевірте, чи це закритий канал.</p>' : ''}
         <label class="f"><span class="l">Коли (за Києвом)</span><input type="datetime-local" data-at min="${UI.localTime(Date.now())}"><span class="h">Порожньо — зараз. Для запланованого комп’ютер має бути ввімкнений; вікно можна закрити, застосунок лишиться біля годинника.</span></label>
         ${hooks.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><label class="check grow"><input type="checkbox"${t.on && t.ready && !sent.has(t.id) && !plan.has(t.id) ? ' checked' : ''}${t.ready ? '' : ' disabled'}><span><b>${esc(t.name)}</b></span></label><span data-s>${t.ready ? chip(t) : '<span class="chip warn">впишіть адресу</span>'}</span>${EDIT}</div>${body(t)}</section>`).join('')}
-        ${manual.length ? `<div class="group"><h2>У своєму акаунті</h2></div><p class="small">Канал Discord: «Відкрити» копіює аркуші, у каналі натисніть Ctrl+V та Enter. Форум: «Відкрити» копіює текст. Аркуші можна й перетягнути мишею.</p>
+        ${manual.length ? `<div class="group"><h2>У своєму акаунті</h2></div><p class="small">Канал Discord: «Відкрити» копіює аркуші, у каналі натисніть ${UI.paste} та Enter. Форум: «Відкрити» копіює текст. Аркуші можна й перетягнути мишею.</p>
           <div class="row" style="margin-bottom:12px"><span class="btn drag" draggable="true" data-drag>${UI.icon('copy')}Перетягніть: ${count > 1 ? `аркушів ${count}` : 'аркуш'}</span><button type="button" class="btn sm ghost" data-sheets>${count > 1 ? 'Копіювати всі аркуші' : 'Копіювати аркуш'}</button></div>
           ${manual.map((t) => `<section class="dest" data-t="${esc(t.id)}"><div class="row"><b class="grow">${esc(t.name)}</b><span data-s>${chip(t)}</span><button type="button" class="btn sm pri" data-open>Відкрити</button><button type="button" class="btn sm ghost" data-copy>Копіювати текст</button><button type="button" class="btn sm ghost" data-remind>Нагадати</button><button type="button" class="btn sm ghost" data-done>Опубліковано</button>${EDIT}</div>${body(t)}</section>`).join('')}` : ''}
         <button type="button" class="btn sm ghost" data-add>${UI.icon('plus')}Додати місце</button>`,
@@ -178,7 +186,7 @@
           // Файли готуються заздалегідь: перетягування починається миттєво
           UI.call('prepareDrag', { id: d.id });
           const sheets = $('[data-sheets]', b);
-          sheets.onclick = () => UI.busy(sheets, async () => { if ((await UI.call('copySheets', { id: d.id })) !== undefined) UI.toast('Скопійовано: вставте через Ctrl+V.'); });
+          sheets.onclick = () => UI.busy(sheets, async () => { if ((await UI.call('copySheets', { id: d.id })) !== undefined) UI.toast(`Скопійовано: вставте через ${UI.paste}.`); });
           drag.ondragstart = (e) => { e.preventDefault(); window.femida.drag(d.id); };
         }
         for (const box of $$('.dest', b)) {
@@ -188,10 +196,10 @@
           const chat = targets.find((t) => t.id === id).kind === 'discord';
           open.onclick = () => UI.busy(open, async () => {
             if (chat && (await UI.call('copySheets', { id: d.id })) === undefined) return;
-            if ((await UI.call('openTarget', { target: id, text: chat ? '' : $('[data-text]', box).value })) !== undefined) UI.toast(chat ? 'Аркуші скопійовано: у каналі натисніть Ctrl+V та Enter.' : 'Текст скопійовано: вставте через Ctrl+V.');
+            if ((await UI.call('openTarget', { target: id, text: chat ? '' : $('[data-text]', box).value })) !== undefined) UI.toast(chat ? `Аркуші скопійовано: у каналі натисніть ${UI.paste} та Enter.` : `Текст скопійовано: вставте через ${UI.paste}.`);
           });
           const copy = $('[data-copy]', box);
-          copy.onclick = () => UI.busy(copy, async () => { if ((await UI.call('copyText', { text: $('[data-text]', box).value })) !== undefined) UI.toast('Текст скопійовано: вставте через Ctrl+V.'); });
+          copy.onclick = () => UI.busy(copy, async () => { if ((await UI.call('copyText', { text: $('[data-text]', box).value })) !== undefined) UI.toast(`Текст скопійовано: вставте через ${UI.paste}.`); });
           const remind = $('[data-remind]', box);
           remind.onclick = () => UI.busy(remind, async () => {
             if (!at.value) { UI.toast('Вкажіть угорі, коли нагадати.', { bad: true }); at.focus(); return; }

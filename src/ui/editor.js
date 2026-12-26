@@ -25,14 +25,16 @@
     if (!def) { UI.toast('Цей документ ваша посада не видає.', { bad: true }); UI.go('create'); return; }
     const e = { def, input: structuredClone(start.input ?? {}), options: { stamps: [], ...structuredClone(start.options ?? {}) }, draftId: start.draftId ?? null, dirty: false, closed: false, seq: 0, rev: 0, last: null, saving: null };
     if (start.pcase) e.options.pcase = start.pcase;
+    e.from = start.from ?? null;
     // Новий документ — зі збереженим зразком розташування
     if (!start.draftId && !('layout' in e.options)) e.options.layout = structuredClone(UI.state.layouts[def.key] ?? null);
     current = e;
 
     root.innerHTML = `<div class="work">
       <section class="card pane"><div class="top"><button class="btn sm ghost" data-back title="До каталогу" aria-label="До каталогу">${UI.icon('back')}</button><h2>${esc(def.title)}</h2><span class="chip">${esc(def.index)}</span></div>
-        <div class="scroll" data-form><p class="small muted" style="margin-bottom:16px">${esc(def.law)}</p><div data-fields></div><details class="more"><summary>Номер, печатка, штампи</summary><div data-req></div></details>
+        <div class="scroll" data-form><p class="small muted" style="margin-bottom:16px">${esc(def.law)}</p><div data-case></div><div data-fields></div><details class="more"><summary>Номер, печатка, штампи</summary><div data-req></div></details>
           <details class="more"${e.options.override?.on ? ' open' : ''}><summary>Правити готовий текст вручну</summary><div data-over></div></details></div>
+        <label class="check postline hidden" data-post><input type="checkbox"><span></span></label>
         <div class="bot"><div class="note" data-note></div><button class="btn pri" data-sign>${UI.icon('pen')}Підписати</button></div></section>
       <section class="card pane desk"><div class="sheetbar" data-bar></div><div class="scroll" data-desk></div></section></div>`;
     const desk = $('[data-desk]', root);
@@ -92,8 +94,17 @@
       note.textContent = r.value.missing ?? r.value.law ?? 'Усе заповнено, можна підписувати.';
       const no = $('[name=regNo]', root);
       if (no) no.placeholder = r.value.nextNo;
+      // Дубль у Discord одразу після підписання: картинка в буфері обміну, канал відкрито. Вибір запам’ятовується
+      const { post } = r.value;
+      $('[data-post]', root).classList.toggle('hidden', !post);
+      if (post) {
+        if (e.post === undefined) e.post = $('[data-post] input', root).checked = UI.state.settings.post ?? post.link;
+        $('[data-post] span', root).textContent = post.link ? `Після підписання — скопіювати й відкрити # ${post.channel} у Discord` : 'Після підписання — скопіювати картинку для Discord';
+      }
     }
+    $('[data-post] input', root).onchange = (ev) => { e.post = ev.target.checked; UI.call('savePost', { on: e.post }); };
 
+    folderPick($('[data-case]', root), e, () => { UI.form($('[data-fields]', root), def.fields, e.input, changed); changed(); });
     UI.form($('[data-fields]', root), def.fields, e.input, changed);
     requisites($('[data-req]', root), e, changed);
     override($('[data-over]', root), e, changed);
@@ -102,7 +113,7 @@
     e.watch.observe(desk);
     document.fonts.ready.then(() => { if (e.last && !e.closed && !arranger.busy()) paint(); });
 
-    $('[data-back]', root).onclick = () => UI.go('create');
+    $('[data-back]', root).onclick = () => (e.from ? UI.go(...e.from) : UI.go('create'));
     $('[data-sign]', root).onclick = (ev) => UI.busy(ev.currentTarget, () => sign(e, root));
     draw();
   };
@@ -128,7 +139,25 @@
     e.closed = true;
     await UI.refresh();
     UI.toast('Документ підписано.');
-    UI.go('doc', { id: r.value.id });
+    await UI.go('doc', { id: r.value.id, from: r.value.folder ? ['folder', { id: r.value.folder }] : e.from });
+    if (e.post && await UI.post({ id: r.value.id })) UI.redraw();
+  }
+
+  /** Справа, до якої належить документ: її дані підставляються в порожні поля. */
+  function folderPick(box, e, refill) {
+    const { folders = [], meta } = UI.state;
+    const fits = folders.filter((x) => meta.folders[x.kind].make.includes(e.def.key) && (!meta.folders[x.kind].end.includes(x.stage) || x.id === e.options.folder));
+    if (!fits.length) { box.innerHTML = ''; if (!folders.some((x) => x.id === e.options.folder)) delete e.options.folder; return; }
+    box.innerHTML = `<label class="f"><span class="l">Справа</span><select>${UI.opts(fits.map((x) => [x.id, `${x.no} — ${x.title}`]), e.options.folder, '— без справи —')}</select><span class="h">Документ ляже у справу, а її дані підставляться в порожні поля.</span></label>`;
+    const sel = $('select', box);
+    sel.onchange = async () => {
+      if (!sel.value) { delete e.options.folder; refill(); return; }
+      e.options.folder = sel.value;
+      const add = await UI.call('fromFolder', { type: e.def.key, folder: sel.value });
+      const blank = (v) => v === undefined || v === null || v === '' || (typeof v === 'object' && !Object.values(v).some((x) => (x && typeof x === 'object' ? !blank(x) : x)));
+      for (const [k, v] of Object.entries(add ?? {})) if (blank(e.input[k])) e.input[k] = v;
+      refill();
+    };
   }
 
   // ───────── номер, затвердження, печатка, штампи ─────────

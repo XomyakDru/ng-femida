@@ -108,6 +108,6 @@ function normalize(fields, input = {}, ctx = {}) {
 }
 
 // Для сайту: без функцій
-const publicFields = (fields) => fields.map(({ optionalIf, allow, ...f }) => (f.fields ? { ...f, fields: publicFields(f.fields) } : f));
+const publicFields = (fields) => fields.map(({ optionalIf, allow, link, card, ...f }) => (f.fields ? { ...f, fields: publicFields(f.fields) } : f));
 
 module.exports = { F, normalize, publicFields, shown };

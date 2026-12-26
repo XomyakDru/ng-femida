@@ -7,9 +7,11 @@ const crypto = require('crypto');
 const { uid, must, UserError } = require('./util');
 const { cleanLayout } = require('./layout');
 const { SIDES, MINISTRIES } = require('./positions');
+const { KINDS } = require('./folders');
+const { isChannel } = require('./targets');
 
 const PHRASE = 'на Державному порталі штату NG';
-const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside'];
+const LISTS = ['people', 'cases', 'pcases', 'docs', 'drafts', 'stamps', 'targets', 'jobs', 'favs', 'outside', 'folders'];
 const JOB = ['wait', 'sending', 'failed', 'missed', 'remind'];
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID = /^[\w:-]{1,40}$/;
@@ -43,7 +45,9 @@ const profiles = (saved) => Object.fromEntries(Object.keys(SIDES).map((k) => [k,
 const blank = () => ({
   v: 1,
   secret: crypto.randomBytes(16).toString('hex'),
-  settings: { side: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
+  // recent — у яких органах і відділах працювали останніми: для перемикача в меню
+  // post — чи копіювати картинку для Discord одразу після підписання (null — якщо канал має посилання)
+  settings: { side: null, recent: [], post: null, phrase: PHRASE, verify: true, exportDir: '', autostart: false, profiles: profiles(), cast: cast() },
   // Вхід у бібліотеку зразків, зашифрований
   library: '',
   // Пакет правил, як його підписав власник (див. engine/rules.js): працює й без інтернету; off — id пакета, від якого відмовилися
@@ -64,8 +68,13 @@ function revive(raw) {
   // Старий формат — data URL у самому JSON, новий — лише вид файлу (png | jpeg | webp)
   out.assets = Object.fromEntries(Object.entries(isObject(raw.assets) ? raw.assets : {}).filter(([k, v]) => typeof v === 'string' && (IMAGE.test(v) || (Object.hasOwn(EXT, v) && KEY.test(k)))));
   out.docs = out.docs.filter((d) => Array.isArray(d.body) && Array.isArray(d.heading) && typeof d.regNo === 'string');
-  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types));
+  // channel — канал відділу, який це місце відкриває (engine/channels.js)
+  out.targets = out.targets.filter((t) => ['webhook', 'discord', 'forum'].includes(t.kind) && typeof t.name === 'string' && Array.isArray(t.types)).map((t) => ({ ...t, channel: typeof t.channel === 'string' && ID.test(t.channel) ? t.channel : '' }));
   out.jobs = out.jobs.filter((j) => Number.isFinite(j.at) && JOB.includes(j.state) && typeof j.text === 'string');
+  // Справи підрозділів фракцій: лише відомі види й етапи; link — гілка справи в Discord, posted — якою справу туди скопійовано востаннє
+  const post = (p) => (isObject(p) && Number.isFinite(p.at) ? { at: p.at, stage: String(p.stage ?? ''), n: Number(p.n) || 0 } : null);
+  out.folders = out.folders.filter((x) => SIDES[x.side] && Object.hasOwn(KINDS, String(x.kind)) && KINDS[x.kind].stages.some(([k]) => k === x.stage) && typeof x.no === 'string')
+    .map((x) => ({ ...x, title: typeof x.title === 'string' ? x.title : '', f: isObject(x.f) ? x.f : {}, due: Number.isFinite(x.due) ? x.due : null, link: isChannel(x.link) ? x.link : '', posted: post(x.posted), docs: Array.isArray(x.docs) ? x.docs.filter((d) => typeof d === 'string' && ID.test(d)) : [], log: Array.isArray(x.log) ? x.log.filter((l) => isObject(l) && Number.isFinite(l.at) && typeof l.text === 'string').slice(-200) : [] }));
   // Документи інших посадових осіб: лише записи з органом, подією, ім’ям і датою
   out.outside = out.outside.filter((o) => Object.hasOwn(SIDES, o.side ?? '') && typeof o.kind === 'string' && typeof o.name === 'string' && o.name && Number.isFinite(o.date));
   out.favs = out.favs.filter((f) => typeof f.type === 'string' && typeof f.title === 'string' && isObject(f.payload));
@@ -75,12 +84,17 @@ function revive(raw) {
   out.layouts = Object.fromEntries(Object.entries(isObject(raw.layouts) ? raw.layouts : {}).map(([k, v]) => [k, cleanLayout(v)]).filter(([, v]) => v));
   const s = raw.settings;
   out.settings = {
-    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null,
+    side: Object.hasOwn(SIDES, s.side ?? '') ? s.side : null, recent: [...new Set(Array.isArray(s.recent) ? s.recent : [])].filter((k) => typeof k === 'string' && Object.hasOwn(SIDES, k)).slice(0, 10), post: typeof s.post === 'boolean' ? s.post : null,
     phrase: typeof s.phrase === 'string' ? s.phrase : PHRASE, verify: s.verify !== false, exportDir: typeof s.exportDir === 'string' ? s.exportDir : '', autostart: s.autostart === true,
     profiles: profiles(s.profiles), cast: cast(s.cast),
   };
   return out;
 }
+
+/** Підрозділів багато, а людина працює в одному-двох: порожні профілі у файл не пишуться, revive() відновлює їх сам. */
+const compact = ({ profiles: all, cast: others, ...settings }) => ({
+  ...settings, profiles: Object.fromEntries(Object.entries(all).filter(([, p]) => p.name || p.passport || p.signature || p.seal)), cast: Object.fromEntries(Object.entries(others).filter(([, list]) => list.length)),
+});
 
 /** Записати файл повністю або ніяк: тимчасовий файл, fsync, перейменування. */
 function writeAtomic(file, buf) {
@@ -163,7 +177,7 @@ class Store {
     const tmp = `${this.file}.tmp`;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const fd = fs.openSync(tmp, 'w');
-    try { fs.writeFileSync(fd, JSON.stringify({ ...this.data, assets })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.writeFileSync(fd, JSON.stringify({ ...this.data, settings: compact(this.data.settings), assets })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     // Після відновлення з .bak основний файл пошкоджений — справну копію ним не затираємо
     if (!this.restored && fs.existsSync(this.file)) fs.copyFileSync(this.file, `${this.file}.bak`);
     fs.renameSync(tmp, this.file);

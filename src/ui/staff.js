@@ -6,12 +6,12 @@
   const ABOUT = 'Хто прийнятий, призначений, має догани, відсторонений чи звільнений — за вашим журналом і внесеними документами колег.';
 
   /** Таблиця в папку з документами; кнопка «Показати» відкриває її в провіднику. */
-  UI.exportCsv = (what, btn) => UI.busy(btn, async () => {
-    const r = await UI.call('exportCsv', { what });
+  UI.exportCsv = (what, btn, kind = '') => UI.busy(btn, async () => {
+    const r = await UI.call('exportCsv', { what, kind });
     if (r) UI.toast(`Вивантажено рядків: ${r.count}. Файл збережено, його можна відкрити в Excel.`, { file: r.file });
   });
   UI.csvButton = () => `<button class="btn" data-csv>${UI.icon('save')}Вивантажити в Excel</button>`;
-  UI.wireCsv = (root, what) => { const b = $('[data-csv]', root); if (b) b.onclick = () => UI.exportCsv(what, b); };
+  UI.wireCsv = (root, what, kind) => { const b = $('[data-csv]', root); if (b) b.onclick = () => UI.exportCsv(what, b, kind); };
 
   const chips = (r) => [
     r.state === 'dismissed' ? '<span class="chip bad">звільнено</span>' : r.state === 'serving' ? '<span class="chip ok">на службі</span>' : '',
@@ -168,6 +168,17 @@
     { type: 'ukz_award', label: 'Нагородити', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ recipient: who, place: p.position }) },
     { type: 'nak_blacklist', label: 'До чорного списку', when: (p) => !p.blacklisted, input: (p, who) => ({ person: who }) },
     { type: 'nak_unblacklist', label: 'З чорного списку', when: (p) => Boolean(p.blacklisted), input: (p, who) => ({ person: who }) },
+    // Фракції: ті самі дії своїми документами
+    { type: 'f_rank', label: 'Підвищити', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ action: 'up', person: who, from: p.postKey }) },
+    { type: 'f_penalty', label: 'Догана', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ person: who, post: p.position, kind: 'written', had: Math.min(2, Math.floor(p.points)) }) },
+    { type: 'f_lift', label: 'Зняти догану', when: (p) => p.reprimands.length > 0, input: (p, who) => { const r = p.reprimands.at(-1); return { action: 'lift', person: who, kind: r.level, repNo: r.regNo }; } },
+    { type: 'f_move', label: 'Призначити / перевести', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ person: who }) },
+    { type: 'f_leave', label: 'Відпустка', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ person: who }) },
+    { type: 'f_award', label: 'Заохотити', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ person: who }) },
+    { type: 'f_suspend', label: 'Відсторонити', when: (p) => p.state !== 'dismissed' && !p.suspendedUntil, input: (p, who) => ({ person: who, post: p.position }) },
+    { type: 'f_dismiss', label: 'Звільнити', when: (p) => p.state !== 'dismissed', input: (p, who) => ({ person: who, post: p.position }) },
+    { type: 'f_hire', label: 'Прийняти на службу', when: (p) => p.state !== 'serving', input: (p, who) => ({ person: who }) },
+    { type: 'f_ban', label: 'Подання до Чорного списку', when: (p) => !p.blacklisted, input: (p, who) => ({ person: who, post: p.lastPosition }) },
   ];
   const open = (p, type, extra = {}) => {
     const a = ACTIONS.find((x) => x.type === type);

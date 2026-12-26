@@ -45,6 +45,8 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - run: npm ci
+      # Випуск теж починає з цих тестів на Windows: шляхи й кодування там інші
+      - run: npm test
       - name: Rust
         working-directory: src-tauri
         run: |

@@ -1,6 +1,7 @@
 // Фракції: посади й відділи, документи, канали, справи, картки й дубль у Discord
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('path');
 const { NOW, samples } = require('./faction-samples');
 const { nodeHost, box } = require('./node-host');
 const { Store, revive } = require('../src/engine/store');
@@ -311,7 +312,7 @@ test('кілька аркушів: усі картинки одним Ctrl+V; д
   const x = await app({ pictures: 3 });
   const id = x.sign('p_detain');
   assert.deepEqual(await x.actions.post({ id }), { n: 3, total: 3, opened: false });
-  assert.deepEqual(x.sys.clipboard.files.map((f) => f.split('/').at(-1)), ['СЛ-ВКР-001 (1).png', 'СЛ-ВКР-001 (2).png', 'СЛ-ВКР-001 (3).png']);
+  assert.deepEqual(x.sys.clipboard.files.map((f) => path.basename(f)), ['СЛ-ВКР-001 (1).png', 'СЛ-ВКР-001 (2).png', 'СЛ-ВКР-001 (3).png']);
   const mac = await app({ pictures: 3, files: false });
   assert.deepEqual(await mac.actions.post({ id: mac.sign('p_detain') }), { n: 1, total: 3, opened: false });
   assert.deepEqual(mac.sys.clipboard, { png: 'png1' });

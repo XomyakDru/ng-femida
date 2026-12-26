@@ -75,10 +75,11 @@
   };
   /** Та сама сторінка з новими даними: прокрутка лишається на місці. */
   UI.redraw = async () => {
-    const spots = ['.main', '.thread', '.board'].map((s) => [s, $(s, root)?.scrollTop ?? 0, $(s, root)?.scrollLeft ?? 0]);
+    // Прокрутка лишається на місці; стрічка справи, догорнута до кінця, показує й нові рядки
+    const spots = ['.main', '.thread', '.board'].map((s) => [s, $(s, root)]).filter(([, el]) => el).map(([s, el]) => [s, el.scrollTop, el.scrollLeft, s === '.thread' && el.scrollHeight - el.scrollTop - el.clientHeight < 8]);
     const [page] = now;
     await UI.go(...now);
-    if (page === now[0]) for (const [s, top, left] of spots) { const el = $(s, root); if (el && (top || left)) Object.assign(el, { scrollTop: top, scrollLeft: left }); }
+    if (page === now[0]) for (const [s, top, left, end] of spots) { const el = $(s, root); if (el && !end) Object.assign(el, { scrollTop: top, scrollLeft: left }); }
   };
 
   // Перетягнутий у вікно файл не відкривається замість застосунку

@@ -791,10 +791,12 @@ async function factionPass(sys) {
   await until("document.querySelector('#toasts').textContent.includes('Гілку запам') && document.querySelector('[data-thread-link]') && !document.querySelector('[data-title]')", 'гілка справи');
   await shot('44-case');
   sys.clipboard = { text: '', png: null, files: [] };
+  await js("const t = document.querySelector('.thread'); t.style.maxHeight = '300px'; t.scrollTop = 0;");
   await click('[data-folder-post] [data-image]');
   await until("document.querySelector('.thread > .msg:first-child .mail.ok')", 'картку справи скопійовано', 20000);
   assert.deepEqual(size(), [2400, 1500]);
   assert.match(sys.opened.at(-1), /4{18}$/);
+  assert.equal(await js("return document.querySelector('.thread').scrollTop"), 0, 'стрічка справи лишається на місці');
   if (shots) fs.writeFileSync(path.join(shots, 'post-case.png'), sys.clipboard.png);
   await click('.stages [data-stage=done]');
   await until("document.querySelector('.thread')?.textContent.includes('оновіть картку в Discord')", 'нагадування оновити картку');

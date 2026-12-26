@@ -5,6 +5,10 @@
 
 ![Головна сторінка: ДВВ, НПУ, НГУ, СБУ, ДБР, ДВК, ЕМД, ТСН](docs/welcome.png)
 
+**[▶ Показ версії 2.3 за хвилину](https://github.com/XomyakDru/ng-femida/raw/media/NG-Femida-2.3.0.mp4)** — від вибору фракції до картинки в Discord
+
+[![Показ версії 2.3](docs/show.jpg)](https://github.com/XomyakDru/ng-femida/raw/media/NG-Femida-2.3.0.mp4)
+
 ## Фракції та відділи
 
 Спершу фракція, потім відділ. У кожного відділу свої документи, канали, справи, журнал і нумерація.

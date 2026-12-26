@@ -202,12 +202,23 @@ test('картка й повідомлення: межа Discord, без нот�
     const long = Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, typeof v === 'string' && BY_KEY[type].fields.find((f) => f.k === k)?.type !== 'sel' ? '**x** _y_ '.repeat(500) : v]));
     check(docCard({ ...d, fields: long, title: 'я'.repeat(5000), signerTitle: 'п'.repeat(900) }, BY_KEY[type], { db: docs.lookup() }), `${type}, довге`);
   }
+  // Суцільний текст (ДВВ, акт про анулювання): у картці сам припис — без вступу й набрання чинності
+  const v = setup('npu_vkr', 'npu_uhead');
+  const act = docCard(v.docs.annul(v.sign('f_penalty').id, 'Помилково зазначено особу.'), undefined, {});
+  assert.deepEqual(act.rows.map((r) => r.name), ['Зміст']);
+  assert.match(act.rows[0].value, /^1\. Анулювати документ НАК-ВКР-001 .*Підстава: Помилково зазначено особу\.\n2\. /);
+  assert.match(toText(act), /^\*\*РІШЕННЯ № СЛ-ВКР-001\*\*\n\*\*[^\n]+\*\*\n\nЗміст:\n1\. Анулювати/);
+  const g = setup('gov', 'kau');
+  const hire = docCard(g.sign('hr_hire', { person: petro, to: 'trainee' }), BY_KEY.hr_hire, { db: g.docs.lookup() });
+  assert.match(hire.rows.at(-1).value, /^1\. Прийняти Петро Умовний/);
+  assert.doesNotMatch(JSON.stringify(hire), /набирає чинності|Відповідно до/);
   const { folders } = setup('npu_vkr', 'npu_uhead');
   const c = folders.save({ kind: 'case', title: 'Справа', note: 'мої думки', summary: 'я'.repeat(5000), source: 'я'.repeat(5000), article: 'ст. 1' });
   check(folderCard(c), 'справа');
   assert.doesNotMatch(JSON.stringify(folderCard(c)), /мої думки/);
-  const t = toText({ ...folderCard(c), title: '**жирно**', rows: [{ name: 'Докази', value: 'https://a.b/c_d_e ~~x~~' }] });
+  const t = toText({ ...folderCard(c), title: '**жирно**', rows: [{ name: 'Докази', value: 'https://a.b/c_d_e ~~x~~' }, { name: 'Опис', value: 'перше\n# друге' }] });
   assert.match(t, /\\\*\\\*жирно/);
+  assert.match(t, /^Опис:\nперше\n\\# друге$/m);
   assert.match(t, /^Докази: https:\/\/a\.b\/c_d_e \\~\\~x\\~\\~$/m);
 });
 

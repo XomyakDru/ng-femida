@@ -1,7 +1,7 @@
 // Кадрові акти всіх органів. Вид акта (наказ, розпорядження, указ, розпорядження судді) залежить від того, хто підписує.
 const { F } = require('./fields');
 const { POS, MINISTRIES, MINISTERS, APPOINT, REPRIMANDS, VIOLATIONS, posTitle, posTitleGen } = require('./positions');
-const { L, GENITIVE, DECREE, numbered, who } = require('./text');
+const { L, GENITIVE, decreeHead, numbered, who } = require('./text');
 const { must } = require('./util');
 
 const GAP = '……';
@@ -61,7 +61,7 @@ const allowed = (right) => (eff) => POSTS.filter((v) => right(eff, v));
 
 // ───────── бланк ─────────
 const actOf = (pos) => (['pm', 'vpm', 'kau', 'ka_head'].includes(pos) ? 'РОЗ' : ['judge', 'judge_appeal'].includes(pos) ? 'СУД' : 'НАК');
-const heading = (act, a) => ({ УКЗ: DECREE, РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], СУД: ['РОЗПОРЯДЖЕННЯ', 'судді'] }[act] ?? ['НАКАЗ']);
+const heading = (act, a) => ({ УКЗ: decreeHead(a.signerPos), РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], СУД: ['РОЗПОРЯДЖЕННЯ', 'судді'] }[act] ?? ['НАКАЗ']);
 /** text(f, a) → [преамбула, пункти]; act(f, a) — вид акта. */
 const personnel = ({ text, act = (f, a) => actOf(a.signerPos), ...def }) => ({
   index: 'НАК', group: 'hr', indexOf: act, ...def,

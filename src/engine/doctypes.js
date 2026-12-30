@@ -2,7 +2,7 @@
 // Тексти, реквізити й перевірки перенесені з Державного порталу без змін.
 const { F } = require('./fields');
 const { MINISTERS, sidesOf, posTitle, posTitleGen } = require('./positions');
-const { L, GENITIVE, DECREE, lines, numbered, points, ogpText, who } = require('./text');
+const { L, GENITIVE, decreeHead, lines, numbered, points, ogpText, who } = require('./text');
 const { GOVERNMENT, actBody } = require('./government');
 const { PERSONNEL } = require('./personnel');
 const { STAFF_DOCS } = require('./faction-staff');
@@ -656,7 +656,7 @@ const TYPES = [
   {
     key: 'act', index: 'НАК', indexOf: (f) => f.act, groupOf: (f) => ({ ПОСТ: 'prosecution', СУД: 'court' }[f.act] ?? 'executive'), group: 'executive', title: 'Акт про анулювання', hidden: true, issuers: 'system',
     law: 'ст. 60 Закону про державні документи',
-    heading: (f, a) => ({ УКЗ: DECREE, РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], ПОСТ: ['ПОСТАНОВА', 'прокурора'], СУД: ['РІШЕННЯ', 'ІМЕНЕМ ШТАТУ NG'], СЛ: ['РІШЕННЯ'] }[f.act] ?? ['НАКАЗ']),
+    heading: (f, a) => ({ УКЗ: decreeHead(a.signerPos), РОЗ: ['РОЗПОРЯДЖЕННЯ', GENITIVE[a.signerPos] ?? ''], ПОСТ: ['ПОСТАНОВА', 'прокурора'], СУД: ['РІШЕННЯ', 'ІМЕНЕМ ШТАТУ NG'], СЛ: ['РІШЕННЯ'] }[f.act] ?? ['НАКАЗ']),
     fields: [],
     titleOf: (f) => f.title,
     body: (f, a) => actBody(f.act, f.preamble, f.points, a),

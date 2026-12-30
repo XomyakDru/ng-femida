@@ -14,7 +14,7 @@ const GAP = '……';
 const GAP_ID = '__gap';
 const ME = Object.fromEntries(Object.keys(SIDES).map((k) => [k, `me:${k}`]));
 const SEALS = {
-  pm: "ПРЕМ'ЄР-МІНІСТР", vpm: "ВІЦЕ-ПРЕМ'ЄР-МІНІСТР", min_mvs: 'МІНІСТР ВНУТРІШНІХ СПРАВ', min_mo: 'МІНІСТР ОБОРОНИ', min_mju: 'МІНІСТР ЮСТИЦІЇ', min_mf: 'МІНІСТР ФІНАНСІВ',
+  pm: "ПРЕМ'ЄР-МІНІСТР", vpm: "ВІЦЕПРЕМ'ЄР-МІНІСТР", min_mvs: 'МІНІСТР ВНУТРІШНІХ СПРАВ', min_mo: 'МІНІСТР ОБОРОНИ', min_mju: 'МІНІСТР ЮСТИЦІЇ', min_mf: 'МІНІСТР ФІНАНСІВ',
   min_moz: "МІНІСТР ОХОРОНИ ЗДОРОВ'Я", min_mip: 'МІНІСТР ІНФОРМПОЛІТИКИ', dep_min: 'ЗАСТУПНИК МІНІСТРА', npu_head: 'НАЦІОНАЛЬНА ПОЛІЦІЯ', judge_appeal: 'АПЕЛЯЦІЙНИЙ СУД',
 };
 const DEPT_SEALS = { court: 'СУД ПЕРШОЇ ІНСТАНЦІЇ', ogp: 'ГЕНЕРАЛЬНА ПРОКУРАТУРА', udo: 'УПРАВЛІННЯ ДЕРЖОХОРОНИ', ka: 'КОЛЕГІЯ АДВОКАТІВ' };
@@ -74,13 +74,17 @@ class Docs {
     return Boolean(p?.name && POS[p.position] && (p.position !== 'dep_min' || MINISTRIES[p.ministry]));
   }
 
-  /** Від імені якої посади підписується документ; null — видати не можна. Віцепрем’єр і заступник міністра діють і за керівника. */
+  /**
+   * Від імені якої посади підписується документ; null — видати не можна. Віцепрем’єр і заступник міністра діють і за керівника,
+   * але Віцепрем’єр — від власної посади: вона в шапці й на печатці.
+   */
   signerPos(def, me = this.me()) {
     if (me && def.sides && !def.sides.includes(me.side)) return null;
     if (!me || typeof def.issuers === 'string' || def.issuers.includes(me.position)) return me?.position ?? null;
     if (me.position === 'dep_min' && def.deputies && !def.deputies.includes(me.ministry)) return null;
     const eff = effective(me);
-    return def.issuers.find((k) => eff.has(k)) ?? null;
+    const pos = def.issuers.find((k) => eff.has(k)) ?? null;
+    return pos === 'pm' ? me.position : pos;
   }
 
   canIssue(def) { return !def.hidden && Boolean(this.signerPos(def)); }
@@ -537,7 +541,7 @@ class Docs {
     must(why.length >= 5, 'Вкажіть підставу анулювання.');
     const def = BY_KEY.act;
     const me = this.me();
-    const sp = effective(me).has(doc.signerPos) ? doc.signerPos : me.position;
+    const sp = me.position !== 'vpm' && effective(me).has(doc.signerPos) ? doc.signerPos : me.position;
     const fields = {
       act: this.annulAct(doc, sp), title: `Про анулювання документа ${doc.regNo}`,
       preamble: 'відповідно до статті 60.1 Закону штату NG «Про державні документи»,',

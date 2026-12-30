@@ -35,6 +35,7 @@ const GENITIVE = {
   pm: "Прем'єр-міністра штату NG", vpm: "Віцепрем'єр-міністра штату NG", kau: 'Керівника Апарату Уряду',
   ka_head: 'Голови Державної Колегії Адвокатів', udo_head: 'Керівника Управління державної охорони', gp: 'Генерального прокурора штату NG',
 };
-const DECREE = ['УКАЗ', "ПРЕМ'ЄР-МІНІСТРА ШТАТУ NG"];
+// Шапка указу — посада того, хто його підписує: Прем’єр-міністр або Віцепрем’єр-міністр
+const decreeHead = (pos) => ['УКАЗ', (GENITIVE[pos] ?? GENITIVE.pm).toUpperCase()];
 
-module.exports = { L, GENITIVE, DECREE, lines, numbered, points, ogpText, who, effective, inForce };
+module.exports = { L, GENITIVE, decreeHead, lines, numbered, points, ogpText, who, effective, inForce };

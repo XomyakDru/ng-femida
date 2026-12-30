@@ -2,7 +2,7 @@
 // Тексти, реквізити й перевірки — як на Державному порталі.
 const { F } = require('./fields');
 const { POS, MINISTRIES, MINISTERS, CABINET, APPOINT, POWERS, DELEGABLE, posTitle, posTitleGen } = require('./positions');
-const { L, GENITIVE, DECREE, lines, numbered, points, who, effective, inForce } = require('./text');
+const { L, GENITIVE, decreeHead, lines, numbered, points, who, effective, inForce } = require('./text');
 const { D, money, day, must, now } = require('./util');
 const { everyone, names, roll, more } = require('./personnel');
 
@@ -28,10 +28,10 @@ const actBody = (act, preamble, list, a) => (act === 'НАК'
   : [`${a.signerTitle} ${a.signerName}, ${preamble}`, { УКЗ: 'ПОСТАНОВЛЯЮ:', ПОСТ: 'ПОСТАНОВИВ:', СУД: 'ВИРІШИВ:', СЛ: 'ВИРІШУЮ:' }[act] ?? 'ЗОБОВ’ЯЗУЮ:', ...numbered(list)]);
 
 // ───────── укази ─────────
-const decree = (def) => ({ index: 'УКЗ', group: 'executive', issuers: ['pm'], heading: () => DECREE, ...def });
+const decree = (def) => ({ index: 'УКЗ', group: 'executive', issuers: ['pm'], heading: (f, a) => decreeHead(a.signerPos), ...def });
 const DECREES = [
   decree({
-    key: 'ukz', title: 'Указ Прем’єр-міністра (загальний)', law: 'ст. 8, 34 Закону про ДВВ; ст. 34 Закону про державні документи',
+    key: 'ukz', title: 'Указ (загальний)', law: 'ст. 8, 34 Закону про ДВВ; ст. 34 Закону про державні документи',
     fields: [title(), F.area('basis', 'Правова підстава', { hint: 'Відповідно до статті … Конституції штату NG / Закону …' }), F.area('points', 'Постановляю (кожен пункт — з нового рядка)', { req: true })],
     titleOf: (f) => f.title,
     body: (f) => [f.basis || `Керуючись статтями 6 та 8 ${L.dvv},`, 'ПОСТАНОВЛЯЮ:', ...points(f.points, [effective])],

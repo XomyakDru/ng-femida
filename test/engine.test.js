@@ -51,6 +51,33 @@ test('кожен документ збігається з порталом до�
   });
 });
 
+test('Віцепрем’єр: шапка, печатка й підпис — його посада, а не Прем’єр-міністра', () => {
+  const { docs } = setup('vpm');
+  const seen = new Set();
+  for (const t of docs.catalogue()) {
+    for (const input of [{}, ...t.fields.flatMap((f) => (f.type === 'sel' ? f.options.map((o) => ({ [f.k]: o.v })) : []))]) {
+      const { doc } = docs.preview({ type: t.key, input });
+      const name = `${t.key} ${JSON.stringify(input)}`;
+      assert.doesNotMatch(doc.heading.join(' '), /(?<!\p{L})прем'єр/iu, name);
+      assert.notEqual(doc.seal.top, "ПРЕМ'ЄР-МІНІСТР", name);
+      assert.equal(doc.signerTitle, "Віцепрем'єр-міністр штату NG", name);
+      if (doc.heading[0] === 'УКАЗ' && doc.heading[1]) { seen.add(t.key); assert.equal(doc.heading[1], "ВІЦЕПРЕМ'ЄР-МІНІСТРА ШТАТУ NG", name); }
+    }
+  }
+  assert.ok(seen.has('ukz') && seen.has('ukz_award'));
+
+  // Указ Прем’єр-міністра, який анулює Віцепрем’єр: акт — від його посади; і навпаки
+  const own = { title: 'Про щось', points: 'Пункт' };
+  for (const [from, to, head] of [['pm', 'vpm', "ВІЦЕПРЕМ'ЄР-МІНІСТРА ШТАТУ NG"], ['vpm', 'pm', "ПРЕМ'ЄР-МІНІСТРА ШТАТУ NG"]]) {
+    const { store, docs: d } = setup(from);
+    const doc = d.sign({ type: 'ukz', input: own });
+    store.data.settings.profiles.gov.position = to;
+    const act = d.annul(doc.id, 'помилка в тексті');
+    assert.deepEqual(act.heading, ['УКАЗ', head]);
+    assert.equal(act.signerPos, to);
+  }
+});
+
 test('порожня форма кожного виду показує бланк без технічних слів', () => {
   for (const position of Object.values(SIDES).flatMap((s) => s.positions).map((p) => (p === 'dep_min' ? 'dep_min:mju' : p))) {
     const { docs } = setup(position);
